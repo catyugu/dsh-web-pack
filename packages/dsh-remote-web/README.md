@@ -30,9 +30,17 @@ forgets every device. Either way the sidebar entry stays mounted: the switch is
 edited inside the popup that entry opens, so the popup reports the stopped
 state and offers the way back instead of disappearing.
 
-## The tunnel binary is ours
+## Public access backends
 
-The row installs and owns `cloudflared` itself:
+Each way of reaching the GUI publicly is a provider under
+`src/ingress/providers/`: it declares the settings it needs, checks its own
+readiness, launches itself and (optionally) says whether a stable relay fronts
+it. `providers/index.ts` is the only list; `src/ingress-catalog.ts` is the table
+both halves read for option ids and their fields. Adding a backend is one
+module, one registry line, its locale strings and its tests.
+
+`quick` and `named` run Cloudflare's `cloudflared`, which the row installs and
+owns itself:
 
 - a pinned release (`CLOUDFLARED_VERSION`) is downloaded on demand into
   `$DSH_HOME/dsh-web-pack/remote-web/bin/` and validated by running
@@ -42,6 +50,14 @@ The row installs and owns `cloudflared` itself:
   tunnel runs;
 - `DSH_REMOTE_CLOUDFLARED_BIN` points the row at an existing binary when the
   host is offline or a test provides its own.
+
+`tailscale` runs the machine's own Tailscale client instead: `tailscale funnel
+--bg <port>` publishes the GUI at the node's fixed
+`https://<machine>.<tailnet>.ts.net/` address, with no domain, token or download
+involved. It needs the node logged in and Funnel enabled for the tailnet
+(Tailscale prints the enable link on refusal); stopping the row removes the
+HTTPS:443 mapping the provider created. `DSH_REMOTE_TAILSCALE_BIN` points it at
+a non-default `tailscale` binary.
 
 ## State
 
@@ -68,7 +84,7 @@ deployment fact (the popup cannot even show it).
 | Key | Default | Where | Meaning |
 | --- | --- | --- | --- |
 | `enabled` | `true` | popup | master switch: off pauses remote access (pairings kept), stops the tunnel and refuses the `/remote` channel |
-| `tunnel` | `off` | popup | `off`, `quick` (ephemeral hostname) or `named` (fixed hostname) |
+| `tunnel` | `off` | popup | `off`, `quick` (ephemeral hostname), `named` (fixed hostname) or `tailscale` (the node's fixed `ts.net` address via Funnel) |
 | `tunnelHost` | — | popup | the fixed public hostname `named` serves |
 | `tunnelToken` | — | popup | Cloudflare tunnel token for `named`; stored redacted |
 | `lanBind` | unset | popup | unset follows the launch flags; `true` writes `0.0.0.0`; `false` pins `127.0.0.1` |

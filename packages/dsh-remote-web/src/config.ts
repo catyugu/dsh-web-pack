@@ -66,6 +66,11 @@ export interface Config {
    *   fixed `tunnelHost` mapped in the Cloudflare dashboard. That hostname
    *   never changes, so a phone pairs once and keeps its bookmark and cookie
    *   across restarts.
+   * - `tailscale`: the plugin enables Tailscale Funnel for the local port, so
+   *   the GUI answers at the node's fixed
+   *   `https://<machine>.<tailnet>.ts.net` address. Nothing is downloaded or
+   *   configured, but the machine must be logged in to Tailscale and the
+   *   tailnet must allow Funnel.
    *
    * Unknown values are treated as `off`.
    */

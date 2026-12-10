@@ -15,11 +15,13 @@
  * @module @linxin666/dsh-remote-web-ui/public-base
  */
 
+import type { ProviderId } from './providers/types.ts'
+
 /** How long a quick-tunnel host stays trusted after the tunnel stops running. */
 export const PUBLIC_BASE_GRACE_MS = 60_000
 
 /** Tunnel ownership of the public base, as resolved from the settings document. */
-export type TunnelBaseMode = 'off' | 'quick' | 'named'
+export type TunnelBaseMode = 'off' | ProviderId
 
 /**
  * Owns the trusted public base across tunnel and relay transitions.
@@ -73,12 +75,13 @@ export class PublicBaseKeeper {
   }
 
   /**
-   * The tunnel left `running` (starting again, or failed). A named tunnel's
-   * fixed hostname stays trusted; a quick tunnel's previous host stays
-   * trusted for the grace window, then is dropped if nothing replaced it.
+   * The tunnel left `running` (starting again, or failed). A backend with a
+   * fixed public host keeps it: the address a reconnect will serve is the one
+   * already published. Only an ephemeral backend (quick) mints a new hostname,
+   * so its previous host stays trusted for the grace window.
    */
   markReconnecting(): void {
-    if (this.mode === 'named') return
+    if (this.mode !== 'quick') return
     this.startGrace()
   }
 

@@ -13,9 +13,10 @@
  */
 
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
+import { INGRESS_OPTIONS } from '../../ingress-catalog.ts'
 
-/** The three answers the public-access decision accepts. */
-export const TUNNEL_MODES = ['off', 'quick', 'named'] as const
+/** The public-access answers this row accepts, as the shared catalog lists them. */
+export const TUNNEL_MODES: readonly string[] = INGRESS_OPTIONS.map(option => option.id)
 
 /** The values this row edits, as the settings form reads them back. */
 export interface RemoteSettings {
@@ -136,10 +137,10 @@ const MIN_TOKEN_TTL_MS = 60_000
 const FIELD_RULES: Record<RemoteField, FieldRule> = {
   enabled: { format: formatBoolean, parse: parseBoolean },
   tunnel: {
-    format: value => (typeof value === 'string' && (TUNNEL_MODES as readonly string[]).includes(value) ? value : ''),
+    format: value => (typeof value === 'string' && TUNNEL_MODES.includes(value) ? value : ''),
     parse: (text) => {
       if (text === '') return { kind: 'clear' }
-      return (TUNNEL_MODES as readonly string[]).includes(text) ? { kind: 'set', value: text } : undefined
+      return TUNNEL_MODES.includes(text) ? { kind: 'set', value: text } : undefined
     },
   },
   tunnelHost: { format: formatText, parse: parseText },

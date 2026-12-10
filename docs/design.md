@@ -61,7 +61,7 @@ no type-check step for two small rows.
 | `src/index.ts` | the plugin surface: `name`, `inject`, `Config`, `apply`, the settings resolution, and the mount wiring |
 | `src/pairing/` | one-time tokens, device sessions, the `/api/pair` family, the `/remote` gate, presence |
 | `src/http/` | route tables, the gated remote proxy, inner auth, the boot script for non-loopback pages, the loopback helpers |
-| `src/ingress/` | the owned cloudflared binary, the tunnel lifecycle, the relay registry, the public-base keeper, LAN bind, firewall, posture |
+| `src/ingress/` | the providers (one module per backend, registered in `providers/index.ts`), the tunnel lifecycle, the relay registry, the public-base keeper, LAN bind, firewall, posture |
 | `src/state/` | `$DSH_HOME` resolution for the row's durable state |
 | `src/lifecycle/` | mount-once semantics and detached work |
 | `src/client/` | entry (trigger + popup), panel, settings form, locale, phoned-side boot flow and portrait adaptation |
@@ -78,10 +78,19 @@ Rules that keep it readable:
   at all is decided by `volatile()` in `Config`: the heartbeat tunables and the
   deployment fields stay in the profile patch, so the card cannot mis-tune them
   and needs no per-field "inherit" choice.
-- The Host half never serves a file from `node_modules`: the tunnel binary is
+- The Host half never serves a file from `node_modules`: the cloudflared binary is
   downloaded into `$DSH_HOME/dsh-web-pack/remote-web/bin/` and validated by
   running `--version` before it is trusted. `DSH_REMOTE_CLOUDFLARED_BIN` is the
   documented escape hatch for offline hosts and tests.
+- A public backend is a provider, not a branch: `src/ingress/providers/` holds
+  one module per backend behind the contract in `providers/types.ts`
+  (`plan`, `readiness`, `launch`, its fields, and the optional relay
+  capability), and `providers/index.ts` is the only table that lists them. The
+  tunnel manager, the runtime, the public-base keeper and the pairing gate read
+  that contract, so a new backend is one module, one registry line, its locale
+  strings and its tests. The runtime only asks two questions of a provider:
+  whether a stable relay fronts it, and whether its public host is known before
+  launch.
 - Durable state has one directory: `$DSH_HOME/dsh-web-pack/remote-web/`, holding
   `devices.json` and `registry/<profile>.json`. Moving a host off the upstream
   package is an operational step (move those two files before the new row

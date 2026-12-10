@@ -32,7 +32,7 @@ import { claimPostureKey, postureTargets, probePosture, releasePostureKey } from
 import { lanIPv4Addresses } from '../ingress/lan.ts'
 import { ensureFirewallRule, firewallSummary, removeFirewallRule } from '../ingress/firewall.ts'
 import { lanBindState, writeLanBind } from '../ingress/lan-bind.ts'
-import { tunnelPlanOf, type TunnelPlan, type TunnelProblem } from '../ingress/tunnel-plan.ts'
+import { planOf, PLAN_PROBLEMS, providerOf, type IngressPlan } from '../ingress/providers/index.ts'
 import { loadRelayIdentity, RelayRegistrar, type RelayState } from '../ingress/relay-registry.ts'
 import { desiredBindHost, desiredBindPort, firewallActionNeeded, pendingRestartOf, type AppliedFirewallState, type StartupFacts } from '../ingress/lan-bind-plan.ts'
 import { createInnerAuth } from '../http/inner-auth.ts'
@@ -45,13 +45,6 @@ import { UUID_POLYFILL_SCRIPT } from '../http/uuid-polyfill.ts'
 
 /** Presence sweep cadence (a stale device flips to disconnected within two sweeps). */
 const SWEEP_INTERVAL_MS = 10_000
-
-/** Why a `named` tunnel cannot run, in the words the panel and the log show. */
-const TUNNEL_PROBLEMS: Record<TunnelProblem, string> = {
-  'host-missing': 'the fixed-domain tunnel needs its public hostname',
-  'host-invalid': 'the fixed-domain tunnel hostname is not an http(s) URL',
-  'token-missing': 'the fixed-domain tunnel needs its Cloudflare tunnel token',
-}
 
 /** How long the official shell is reused before the landing refetches it. */
 const APP_SHELL_TTL_MS = 30_000
@@ -67,7 +60,7 @@ export class RemoteRuntime {
   private relayRegistrar: RelayRegistrar | undefined
   /** The tunnel target the registrar last announced (dedupes sync re-runs). */
   private relayAnnouncedFor: string | undefined
-  private tunnelMode: TunnelPlan['mode'] = 'off'
+  private tunnelMode: IngressPlan['mode'] = 'off'
   private appShellCache: { at: number; html: string } | undefined
   private postureKey: string | undefined
   private postureWasExposed = false
@@ -211,48 +204,53 @@ export class RemoteRuntime {
     // base at all, so the QR falls back to the LAN addresses. The master switch
     // wins over the tunnel setting: a disabled row runs nothing, which is why
     // the "off" arm below is the only ingress teardown there is.
-    const plan: TunnelPlan = value.enabled ? tunnelPlanOf(value, this.ctx.webServer.port) : { mode: 'off' }
+    const plan: IngressPlan = value.enabled ? planOf(value, this.ctx.webServer.port) : { mode: 'off' }
     this.tunnelMode = plan.mode
     this.publicBase.setMode(plan.mode)
-    if (plan.mode === 'quick') {
-      const liveTunnelUrl = this.publicBase.quickUrl()
-      if (liveTunnelUrl !== undefined) {
-        // The registrar is new (or the relay just came back) while the tunnel
-        // already runs: announce now — no phase event fires for an unchanged
-        // target.
-        const registrar = this.ensureRelayRegistrar()
-        if (registrar !== undefined) this.announceRelay(registrar, liveTunnelUrl)
-      }
-      // With the relay in front, the connector stamps the stable origin as the
-      // origin-side Host (`--http-host-header`): the plugin fence and the
-      // harness browser-auth are Host-bound to the relay origin, and the
-      // Workers relay cannot control the origin-side Host. The target identity
-      // change is also what restarts a running tunnel when the relay appears.
-      const registrar = this.ensureRelayRegistrar()
-      const originHostHeader = registrar === undefined ? undefined : new URL(registrar.baseUrl).host
-      this.tunnel.start(originHostHeader === undefined
-        ? plan.targetUrl
-        : { kind: 'quick', targetUrl: plan.targetUrl, originHostHeader })
-    } else if (plan.mode === 'named') {
-      // The relay only fronts the quick tunnel.
-      this.disposeRelayRegistrar()
-      // The hostname is fixed and known before the process runs, so publish it
-      // now: a named tunnel that fails to start must not leave the previous
-      // mode's ephemeral host as the QR and fence base.
-      this.publicBase.markRunning(plan.publicUrl)
-      this.tunnel.start({ kind: 'named', token: plan.token, publicUrl: plan.publicUrl })
-    } else {
+    if (plan.mode === 'off') {
+      // Nothing runs: withdraw the relay row, stop the backend, drop the base.
       this.disposeRelayRegistrar()
       this.tunnel.stop()
       this.publicBase.reset()
-      // An incomplete `named` setting is a configuration mistake the user can
+      // An incomplete provider setting is a configuration mistake the user can
       // fix in the popup: name the missing input instead of leaving a silent
       // public-less row (a running earlier tunnel is stopped either way).
       if (plan.problem !== undefined) {
-        const message = TUNNEL_PROBLEMS[plan.problem]
+        const message = PLAN_PROBLEMS[plan.problem]
         console.warn(`dsh-remote-web: ${message}`)
         this.service.setTunnelStatus({ state: 'failed', error: message })
       }
+    } else {
+      const provider = providerOf(plan.mode)
+      // A relay capability means a stable origin may sit in front of the
+      // backend: announce the live tunnel to the registrar and stamp that
+      // origin as the Host the connector forwards (the fence and the harness
+      // browser-auth are Host-bound to the relay origin, and the relay cannot
+      // control the origin-side Host). The target identity change is also what
+      // restarts a running tunnel when the relay appears.
+      let settings = plan.settings
+      if (provider.relay === 'stable-origin') {
+        const liveTunnelUrl = this.publicBase.quickUrl()
+        if (liveTunnelUrl !== undefined) {
+          // The registrar is new (or the relay just came back) while the tunnel
+          // already runs: announce now — no phase event fires for an unchanged
+          // target.
+          const registrar = this.ensureRelayRegistrar()
+          if (registrar !== undefined) this.announceRelay(registrar, liveTunnelUrl)
+        }
+        const registrar = this.ensureRelayRegistrar()
+        const originHostHeader = registrar === undefined ? undefined : new URL(registrar.baseUrl).host
+        if (originHostHeader !== undefined) settings = { ...settings, originHostHeader }
+      } else {
+        // The relay only fronts its own capability.
+        this.disposeRelayRegistrar()
+      }
+      // A provider that serves a fixed hostname knows it before the process
+      // runs, so publish it now: a backend that fails to start must not leave
+      // the previous mode's ephemeral host as the QR and fence base.
+      const knownUrl = provider.publicUrlOf?.(settings)
+      if (knownUrl !== undefined) this.publicBase.markRunning(knownUrl)
+      this.tunnel.start({ provider: plan.mode, targetUrl: plan.targetUrl, settings })
     }
     if (!value.enabled) {
       // Off means off at the edge: the routes refuse while the switch is off,
@@ -453,7 +451,8 @@ export class RemoteRuntime {
     if (info.phase === 'running' && info.url !== undefined) {
       this.publicBase.markRunning(info.url)
       this.service.setTunnelStatus({ state: 'running', url: info.url })
-      const registrar = this.tunnelMode === 'quick' ? this.ensureRelayRegistrar() : undefined
+      const relayed = this.tunnelMode !== 'off' && providerOf(this.tunnelMode).relay === 'stable-origin'
+      const registrar = relayed ? this.ensureRelayRegistrar() : undefined
       if (registrar !== undefined) this.announceRelay(registrar, info.url)
       this.runPostureProbe()
     } else if (info.phase === 'starting') {

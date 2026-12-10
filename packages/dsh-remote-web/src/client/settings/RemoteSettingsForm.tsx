@@ -13,8 +13,17 @@ import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import { RadioField, SwitchField, TextField, type RadioOption } from './controls.tsx'
 import { RemoteSettingsModel } from './remote-settings.ts'
 import { namedTunnelProblem } from './tunnel-readiness.ts'
+import { INGRESS_OPTIONS, type IngressOptionId } from '../../ingress-catalog.ts'
 import { LanBindStatusError, readLanBindStatus, readPairFacts, shouldStopLanBindPoll, type LanBindFrame } from '../pair-api.ts'
 import css from './settings.module.css'
+
+/** Locale keys per public-access option; the catalog owns the ids, this owns the words. */
+const TUNNEL_OPTION_COPY: Record<IngressOptionId, { label: 'settings.tunnelOff' | 'settings.tunnelQuick' | 'settings.tunnelNamed' | 'settings.tunnelTailscale'; detail: 'settings.tunnelOffDetail' | 'settings.tunnelQuickDetail' | 'settings.tunnelNamedDetail' | 'settings.tunnelTailscaleDetail' }> = {
+  off: { label: 'settings.tunnelOff', detail: 'settings.tunnelOffDetail' },
+  quick: { label: 'settings.tunnelQuick', detail: 'settings.tunnelQuickDetail' },
+  named: { label: 'settings.tunnelNamed', detail: 'settings.tunnelNamedDetail' },
+  tailscale: { label: 'settings.tunnelTailscale', detail: 'settings.tunnelTailscaleDetail' },
+}
 
 /** Read a boolean draft, falling back to the configured default while unstaged. */
 function boolOf(text: string, fallback: boolean): boolean {
@@ -79,11 +88,14 @@ export function RemoteSettingsForm({ model, t }: RemoteSettingsFormProps) {
     tokenStored,
   })
 
-  const tunnelOptions: RadioOption[] = [
-    { value: 'off', label: t('settings.tunnelOff'), detail: t('settings.tunnelOffDetail') },
-    { value: 'quick', label: t('settings.tunnelQuick'), detail: t('settings.tunnelQuickDetail') },
-    { value: 'named', label: t('settings.tunnelNamed'), detail: t('settings.tunnelNamedDetail') },
-  ]
+  const tunnelOptions: RadioOption[] = INGRESS_OPTIONS.map((option) => {
+    const copy = TUNNEL_OPTION_COPY[option.id]
+    return { value: option.id, label: t(copy.label), detail: t(copy.detail) }
+  })
+  // The catalog decides which inputs an option needs; the form only knows how
+  // to render each field id it can carry today.
+  const selectedOption = INGRESS_OPTIONS.find(option => option.id === tunnelValue)
+  const visibleFields = new Set((selectedOption?.fields ?? []).map(field => field.id))
   const lanOptions: RadioOption[] = [
     { value: 'follow', label: t('settings.lanFollow'), detail: t('settings.lanFollowDetail') },
     { value: 'on', label: t('settings.lanOn'), detail: t('settings.lanOnDetail') },
@@ -154,30 +166,34 @@ export function RemoteSettingsForm({ model, t }: RemoteSettingsFormProps) {
                     onChange={(value) => { model.edit('tunnel', value) }}
                     onReset={() => { model.reset('tunnel') }}
                   />
-                  {tunnelValue === 'named' && (
+                  {visibleFields.size > 0 && (
                     <div className={css.subfield}>
-                      <TextField
-                        id="settings-remote-tunnel-host"
-                        label={t('settings.tunnelHost')}
-                        hint={t('settings.tunnelHostHint')}
-                        placeholder="https://dsh.example.com"
-                        invalidLabel={t('settings.tunnelHostInvalid')}
-                        {...fieldProps}
-                        {...state.fields.tunnelHost}
-                        onEdit={(text) => { model.edit('tunnelHost', text) }}
-                        onReset={() => { model.reset('tunnelHost') }}
-                      />
-                      <TextField
-                        id="settings-remote-tunnel-token"
-                        label={t('settings.tunnelToken')}
-                        hint={t('settings.tunnelTokenHint')}
-                        placeholder="eyJ..."
-                        invalidLabel={t('settings.tunnelTokenHint')}
-                        {...fieldProps}
-                        {...state.fields.tunnelToken}
-                        onEdit={(text) => { model.edit('tunnelToken', text) }}
-                        onReset={() => { model.reset('tunnelToken') }}
-                      />
+                      {visibleFields.has('tunnelHost') && (
+                        <TextField
+                          id="settings-remote-tunnel-host"
+                          label={t('settings.tunnelHost')}
+                          hint={t('settings.tunnelHostHint')}
+                          placeholder="https://dsh.example.com"
+                          invalidLabel={t('settings.tunnelHostInvalid')}
+                          {...fieldProps}
+                          {...state.fields.tunnelHost}
+                          onEdit={(text) => { model.edit('tunnelHost', text) }}
+                          onReset={() => { model.reset('tunnelHost') }}
+                        />
+                      )}
+                      {visibleFields.has('tunnelToken') && (
+                        <TextField
+                          id="settings-remote-tunnel-token"
+                          label={t('settings.tunnelToken')}
+                          hint={t('settings.tunnelTokenHint')}
+                          placeholder="eyJ..."
+                          invalidLabel={t('settings.tunnelTokenHint')}
+                          {...fieldProps}
+                          {...state.fields.tunnelToken}
+                          onEdit={(text) => { model.edit('tunnelToken', text) }}
+                          onReset={() => { model.reset('tunnelToken') }}
+                        />
+                      )}
                     </div>
                   )}
                   {namedProblemKey !== undefined && (
