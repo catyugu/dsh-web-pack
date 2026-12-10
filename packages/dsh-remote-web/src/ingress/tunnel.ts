@@ -1,47 +1,41 @@
 /**
- * Auto-tunnel manager: spawns a Cloudflare tunnel through the cloudflared
- * binary this package installs and owns (see `cloudflared.ts`) — the
- * readiness policy below validates it and re-downloads the pinned release
- * when it cannot run, so no user-side tooling is involved — surfaces the
- * public URL, and restarts the process after unexpected exits with
- * exponential backoff. Two modes: the accountless quick tunnel
- * (`https://xxx.trycloudflare.com`, hostname minted per start) and an account
- * named tunnel (`cloudflared tunnel run`, fixed public hostname — the mode
- * that lets a paired phone keep its bookmark and pairing cookie across
- * restarts).
+ * The tunnel lifecycle manager: one spawned-or-daemonized backend at a time,
+ * with URL surfacing, crash-restart backoff, and a public-URL readiness
+ * watchdog.
  *
- * This manager owns the lifecycle policy (binary readiness, URL timeout,
- * restart backoff, and the public-URL readiness watchdog) around one spawned
- * child. All seams — the tunnel factory, binary readiness, the URL probe,
- * timers — are injectable so the whole lifecycle is unit-testable without a
- * real binary or network.
+ * This manager owns policy and knows nothing about a backend: readiness and
+ * launch come from the provider the target names (`providers/index.ts`), so a
+ * new backend never edits this file. All seams — the launch factory, the
+ * readiness check, the URL probe, timers — are injectable, which is what makes
+ * the whole lifecycle unit-testable without a real binary or network.
  *
- * 'running' is not a terminal state: the connector can lose its edge
- * registration while the process keeps living, which leaves a hostname that
- * no longer resolves. The watchdog below probes the public URL of a running
- * tunnel and reuses the crash-restart path when it stops answering, so the
- * relay is re-registered against a freshly minted URL instead of proxying a
- * dead one (issue #1723).
+ * 'running' is not a terminal state: a connector can lose its edge registration
+ * while its process keeps living, which leaves a hostname that no longer
+ * resolves. The watchdog below probes the public URL of a running tunnel and
+ * reuses the crash-restart path when it stops answering, so the backend is
+ * re-registered against a fresh address instead of proxying a dead one.
  */
 
-import { existsSync } from 'node:fs'
-import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { cloudflaredBinaryPath, ensureCloudflaredBinary, spawnNamedTunnel, spawnQuickTunnel } from './cloudflared.ts'
+import { providerOf } from './providers/index.ts'
+import type { IngressHandle, ProviderId } from './providers/types.ts'
 
 /** The observable tunnel lifecycle the settings/panel surfaces render. */
 export type TunnelPhase = 'stopped' | 'starting' | 'running' | 'failed'
 
 /**
- * What the manager should run. `quick` is the accountless trycloudflare
- * tunnel whose hostname is minted per start (and dies with the process);
- * `named` is an account tunnel whose public hostname is fixed — the point
- * of the named mode is that a paired phone keeps its bookmark and its
- * pairing cookie across restarts.
+ * What the manager should run: one registered backend plus the settings it
+ * needs. The provider decides what those settings mean; the manager only
+ * forwards them.
  */
-export type TunnelTarget =
-  | { kind: 'quick'; targetUrl: string; originHostHeader?: string }
-  | { kind: 'named'; token: string; publicUrl: string }
+export interface TunnelTarget {
+  /** The backend to run. */
+  provider: ProviderId
+  /** Local origin the backend fronts. */
+  targetUrl: string
+  /** The provider's own plan settings (e.g. a fixed hostname and a token). */
+  settings: Record<string, string | undefined>
+}
 
 /** Compare two targets for the start idempotence check. */
 function sameTarget(left: TunnelTarget | undefined, right: TunnelTarget): boolean {
@@ -49,78 +43,24 @@ function sameTarget(left: TunnelTarget | undefined, right: TunnelTarget): boolea
   return JSON.stringify(left) === JSON.stringify(right)
 }
 
-/** The event face the named adapter wraps (a cloudflared package Tunnel). */
-interface NamedTunnelProcess {
-  on(event: 'connected', listener: () => void): unknown
-  on(event: 'exit', listener: (code: number | null, signal: NodeJS.Signals | null) => void): unknown
-  on(event: 'error', listener: (value: Error) => void): unknown
-  off(event: string, listener: (...args: any[]) => void): unknown
-  stop(): boolean
-}
-
-/**
- * Wrap a named-tunnel process so it fits the quick-tunnel handle shape: the
- * fixed public URL is reported through the same `url` event once the first
- * edge connection registers (cloudflared fires `connected` per connection,
- * so only the first is taken), and exit/error pass through. The manager's
- * URL timeout, crash-restart backoff, and stop semantics then stay fully
- * mode-agnostic.
- * @param inner - the running named-tunnel process.
- * @param publicUrl - the fixed public hostname ingress maps to this server.
- * @returns a handle emitting `url` once the tunnel is reachable.
- */
-export function namedTunnelHandle(inner: NamedTunnelProcess, publicUrl: string): TunnelHandle {
-  const handle = new EventEmitter() as unknown as TunnelHandle & {
-    emit(event: string, ...args: any[]): boolean
-  }
-  let registered = false
-  const onConnected = (): void => {
-    // cloudflared fires `connected` per edge connection (four on a healthy
-    // registration); the fixed URL only needs reporting once.
-    if (registered) return
-    registered = true
-    handle.emit('url', publicUrl)
-  }
-  const onExit = (code: number | null, signal: NodeJS.Signals | null): void => {
-    handle.emit('exit', code, signal)
-  }
-  const onError = (value: Error): void => {
-    handle.emit('error', value)
-  }
-  inner.on('connected', onConnected)
-  inner.on('exit', onExit)
-  inner.on('error', onError)
-  handle.stop = (): boolean => {
-    inner.off('connected', onConnected)
-    inner.off('exit', onExit)
-    inner.off('error', onError)
-    return inner.stop()
-  }
-  return handle
-}
-
 /** One tunnel status frame. */
 export interface TunnelInfo {
   phase: TunnelPhase
-  /** The minted public URL, once the tunnel reports it. */
+  /** The public URL, once the backend reports it. */
   url?: string
-  /** Human-readable failure detail (binary install, URL timeout, spawn error). */
+  /** Human-readable failure detail (readiness, URL timeout, spawn error). */
   error?: string
 }
 
-/** The tunnel handle subset this manager uses (the package's Tunnel fits). */
-export interface TunnelHandle {
-  on(event: string, listener: (...args: any[]) => void): unknown
-  off(event: string, listener: (...args: any[]) => void): unknown
-  stop(): boolean
-}
+/** The tunnel handle subset this manager uses (a provider's handle fits). */
+export type TunnelHandle = IngressHandle
 
 /**
  * Probe one public tunnel URL from the host. Resolves true when the URL is
  * served (any HTTP answer below 500 — a harness without credentials answers
  * 401/403, which is a healthy round trip), false for a DNS failure, a refused
- * connection, a timeout, or a Cloudflare 5xx (530 "Origin DNS error" / 1033)
- * — the shapes a tunnel that lost its edge registration produces.
+ * connection, a timeout, or a 5xx edge error — the shapes a tunnel that lost
+ * its edge registration produces.
  *
  * The probe must never reject: the watchdog reads a rejection as a dead
  * tunnel and restarts on it, so a local programming error would otherwise
@@ -154,12 +94,12 @@ async function defaultProbe(url: string, timeoutMs: number): Promise<boolean> {
   return await probeTunnelUrl(url, timeoutMs)
 }
 
-/** Injectable seams (defaults are the real cloudflared package + node timers). */
+/** Injectable seams (defaults resolve the target's provider). */
 export interface TunnelManagerOptions {
-  /** Spawn one tunnel process for the target (quick or named). */
+  /** Launch one backend for the target. */
   factory?: (target: TunnelTarget) => TunnelHandle
-  /** Make sure the cloudflared binary exists, downloading it when absent. */
-  ensureBinary?: () => Promise<void>
+  /** Make sure the target's backend can launch, installing what it needs. */
+  ensureReady?: (target: TunnelTarget) => Promise<void>
   /** Wait up to this long for the tunnel URL before failing the attempt. */
   urlTimeoutMs?: number
   /** First restart delay after an unexpected failure (exponential base). */
@@ -178,132 +118,28 @@ export interface TunnelManagerOptions {
   probeTimeoutMs?: number
 }
 
-/** Time box for the `--version` probe that validates a staged binary. */
-const BINARY_PROBE_TIMEOUT_MS = 10_000
-
-/**
- * Probe whether the binary at `path` actually executes on this machine. The
- * desktop payload stages one dependency tree for every shipped OS/arch, so a
- * binary can exist with the wrong architecture (the arm64 darwin
- * `bin/cloudflared` on an x64 mac); existence alone must not skip the
- * reinstall.
- */
-export function binaryRuns(executable: string): Promise<boolean> {
-  return new Promise((resolvePromise) => {
-    const child = spawn(executable, ['--version'], { stdio: 'ignore' })
-    const timer = setTimeout(() => {
-      child.kill('SIGKILL')
-      resolvePromise(false)
-    }, BINARY_PROBE_TIMEOUT_MS)
-    child.once('error', () => { clearTimeout(timer); resolvePromise(false) })
-    child.once('exit', (code) => { clearTimeout(timer); resolvePromise(code === 0) })
-  })
-}
-
-/** Injectable seams of the default binary readiness (tests swap them all). */
-export interface BinaryReadinessSeams {
-  exists?: (path: string) => boolean
-  runs?: (executable: string) => Promise<boolean>
-  install?: (path: string) => Promise<unknown>
-}
-
-/**
- * Build the default readiness policy over a binary path: skip when the
- * binary has already proven runnable in this process, validate an existing
- * file before trusting it (a stale or wrong-arch binary must not disable
- * the reinstall), and re-fetch the current platform binary otherwise.
- */
-export function createBinaryReadiness(executable: string, seams: BinaryReadinessSeams = {}): () => Promise<void> {
-  const exists = seams.exists ?? existsSync
-  const runs = seams.runs ?? binaryRuns
-  const installBinary = seams.install ?? ((path: string) => ensureCloudflaredBinary({ path }))
-  const validated = new Set<string>()
-  let installs = 0
-  let lastFailure: Error | undefined
-  return async () => {
-    if (validated.has(executable)) return
-    // The manager retries forever with backoff, so a permanently unrunnable
-    // binary must not re-download the whole platform archive on every attempt
-    // (a wrong-arch payload would otherwise fetch it once per restart round).
-    // A transient install failure still gets its retries; past the cap the
-    // remembered error is rethrown until the process restarts.
-    if (installs >= MAX_BINARY_INSTALL_ATTEMPTS && lastFailure !== undefined) throw lastFailure
-    if (exists(executable) && await runs(executable)) {
-      validated.add(executable)
-      return
-    }
-    installs += 1
-    try {
-      await installBinary(executable)
-      if (!(await runs(executable))) {
-        throw new Error(`the cloudflared binary at ${executable} still does not run after the reinstall`)
-      }
-    } catch (error) {
-      lastFailure = error instanceof Error ? error : new Error(String(error))
-      throw lastFailure
-    }
-    validated.add(executable)
-  }
-}
-
-/** How many archive downloads one process may attempt before giving up. */
-export const MAX_BINARY_INSTALL_ATTEMPTS = 3
-
-/** How often a running tunnel's public URL is probed (issue #1723). */
+/** How often a running tunnel's public URL is probed. */
 export const DEFAULT_HEALTH_CHECK_INTERVAL_MS = 60_000
 /** Consecutive failed probes before the tunnel is declared dead. */
 export const DEFAULT_HEALTH_CHECK_FAILURES = 2
 /** How long one public-URL probe may take. */
 export const DEFAULT_PROBE_TIMEOUT_MS = 10_000
 
-/** The readiness policy the manager uses by default: this package's binary. */
-const defaultBinaryReadiness = createBinaryReadiness(cloudflaredBinaryPath())
-
-/** Default binary readiness: keep a working platform binary at `bin`. */
-async function defaultEnsureBinary(): Promise<void> {
-  await defaultBinaryReadiness()
-}
-
-/** The flags every tunnel mode shares (see the quick factory comment). */
-const SHARED_TUNNEL_FLAGS = { '--no-autoupdate': true, '--protocol': 'http2' } as const
-
 /**
- * Spawn flags for one quick target. `originHostHeader` stamps the Host the
- * local webserver sees: the plugin's phone-facing fence trusts the configured
- * public host (the stable relay origin, Host-bound) and the harness
- * browser-auth binds cookies to the Host authority, while the Workers relay
- * cannot control the origin-side Host at all (fetch forces it to the URL
- * authority) — so the connector must restamp it with the stable origin.
+ * Default launch: run the target's provider.
+ * @param target - the backend and its settings.
+ * @returns the provider's handle.
  */
-export function quickTunnelFlags(originHostHeader?: string): Record<string, string | boolean> {
-  return originHostHeader === undefined
-    ? { ...SHARED_TUNNEL_FLAGS }
-    : { ...SHARED_TUNNEL_FLAGS, '--http-host-header': originHostHeader }
-}
-
-/**
- * The named tunnel's argv and its token carrier live in `cloudflared.ts`:
- * `--no-autoupdate` and `--protocol` are flags of the `tunnel` command and
- * must appear BEFORE `run` (after it, cloudflared exits with "flag provided
- * but not defined: -no-autoupdate"), and the token travels in TUNNEL_TOKEN
- * rather than argv so `ps`/proc never shows an account credential.
- */
-
-/** Default factory: this package's cloudflared child, quick or named. */
 function defaultFactory(target: TunnelTarget): TunnelHandle {
-  // `--no-autoupdate`: the binary must never upgrade itself out from under
-  // the manager (a self-updated binary would break the pinned lifecycle).
-  // `--protocol http2`: the default `auto` prefers QUIC (UDP 7844), which
-  // wedges on fake-ip TUN proxies and QUIC-hostile networks — the connector
-  // holds the hostname but reports readyConnections: 0 forever (edge 1033),
-  // and the auto fallback never fires on a half-open QUIC handshake. http2
-  // rides TCP through the same paths reliably (verified live: auto stuck at
-  // ready 0 on two fresh registrations; http2 ready immediately).
-  const binary = cloudflaredBinaryPath()
-  if (target.kind === 'quick') {
-    return spawnQuickTunnel(binary, target.targetUrl, quickTunnelFlags(target.originHostHeader))
-  }
-  return namedTunnelHandle(spawnNamedTunnel(binary, target.token), target.publicUrl)
+  return providerOf(target.provider).launch({ targetUrl: target.targetUrl, settings: target.settings })
+}
+
+/**
+ * Default readiness: ask the target's provider to prepare itself.
+ * @param target - the backend to prepare.
+ */
+async function defaultEnsureReady(target: TunnelTarget): Promise<void> {
+  await providerOf(target.provider).readiness()
 }
 
 /** Node timers. */
@@ -315,7 +151,7 @@ const nodeTimer = { setTimeout, clearTimeout }
  */
 export class TunnelManager {
   private readonly factory: (target: TunnelTarget) => TunnelHandle
-  private readonly ensureBinary: () => Promise<void>
+  private readonly ensureReady: (target: TunnelTarget) => Promise<void>
   private readonly urlTimeoutMs: number
   private readonly restartBaseMs: number
   private readonly restartMaxMs: number
@@ -335,7 +171,7 @@ export class TunnelManager {
   private healthTimer: unknown | undefined
   private healthFailures = 0
   private attempts = 0
-  // Generation counter: a stale ensureBinary resolution from an earlier
+  // Generation counter: a stale ensureReady resolution from an earlier
   // start() must not spawn a second handle after a stop/start cycle.
   private generation = 0
   private stopping = false
@@ -343,11 +179,11 @@ export class TunnelManager {
   private readonly phaseListeners = new Set<(info: TunnelInfo) => void>()
 
   /**
-   * @param options - seams; defaults spawn the real quick tunnel.
+   * @param options - seams; defaults resolve the target's provider.
    */
   constructor(options: TunnelManagerOptions = {}) {
     this.factory = options.factory ?? defaultFactory
-    this.ensureBinary = options.ensureBinary ?? defaultEnsureBinary
+    this.ensureReady = options.ensureReady ?? defaultEnsureReady
     this.urlTimeoutMs = options.urlTimeoutMs ?? 30_000
     this.restartBaseMs = options.restartBaseMs ?? 5_000
     this.restartMaxMs = options.restartMaxMs ?? 60_000
@@ -370,19 +206,17 @@ export class TunnelManager {
   /**
    * Start (or keep) a tunnel toward `target`. Restarting with a different
    * target tears the old tunnel down first; restarting with the same target
-   * while running is a no-op. A string is the quick mode's local target URL.
+   * while running is a no-op.
    *
-   * In quick mode the URL surfaces when cloudflared mints the ephemeral
-   * trycloudflare hostname; in named mode the fixed `publicUrl` surfaces
-   * once the first edge connection registers (see {@link namedTunnelHandle}).
-   * @param target - what to run (a string means quick toward that local URL).
+   * The URL surfaces when the backend reports it: a minted hostname for a quick
+   * tunnel, the first registered edge connection for a named one.
+   * @param target - the backend, its local origin, and its settings.
    */
-  start(target: TunnelTarget | string): void {
-    const resolved: TunnelTarget = typeof target === 'string' ? { kind: 'quick', targetUrl: target } : target
-    if (sameTarget(this.target, resolved) && (this.phase === 'starting' || this.phase === 'running')) return
+  start(target: TunnelTarget): void {
+    if (sameTarget(this.target, target) && (this.phase === 'starting' || this.phase === 'running')) return
     this.teardown()
     this.stopping = false
-    this.target = resolved
+    this.target = target
     this.attempts = 0
     this.generation += 1
     this.attempt()
@@ -416,13 +250,14 @@ export class TunnelManager {
   private attempt(): void {
     if (this.stopping || this.target === undefined) return
     const gen = this.generation
+    const target = this.target
     this.setPhase('starting')
     this.handle = undefined
     this.url = undefined
     this.error = undefined
-    void this.ensureBinary().then(() => {
+    void this.ensureReady(target).then(() => {
       if (this.stopping || this.target === undefined || gen !== this.generation) return
-      const handle = this.factory(this.target)
+      const handle = this.factory(target)
       this.handle = handle
       this.urlTimer = this.timer.setTimeout(() => {
         // The tunnel never reported a URL: kill it and retry with backoff.
@@ -443,10 +278,10 @@ export class TunnelManager {
         this.error = value instanceof Error ? value.message : String(value)
       })
     }).catch((value: unknown) => {
-      // Binary install failed (no network, no platform build): report it.
+      // Readiness failed (no binary, no backend, no network): report it.
       if (this.stopping || this.target === undefined || gen !== this.generation) return
       const message = value instanceof Error ? value.message : String(value)
-      this.fail(`could not obtain the cloudflared binary: ${message}`)
+      this.fail(`could not prepare the tunnel backend: ${message}`)
     })
   }
 
@@ -472,14 +307,11 @@ export class TunnelManager {
   }
 
   /**
-   * Watch the readiness of a running tunnel. cloudflared can keep its process
-   * (and its metrics port) alive while every edge connection is gone, leaving
-   * a minted hostname that no longer resolves: the manager used to report
-   * 'running' forever and the relay kept forwarding to that dead address, so
-   * the phone hit Cloudflare 1016 instead of the relay's offline page
-   * (issue #1723). A bounded number of consecutive probe failures ends the
-   * attempt through the ordinary fail/backoff path, which mints a new URL and
-   * re-announces the relay.
+   * Watch the readiness of a running tunnel. A backend can keep its process
+   * alive while every edge connection is gone, leaving an address that no
+   * longer resolves: a bounded number of consecutive probe failures ends the
+   * attempt through the ordinary fail/backoff path.
+   * @param url - the URL to probe until it stops answering.
    */
   private startHealthWatch(url: string): void {
     this.stopHealthWatch()

@@ -10556,7 +10556,172 @@ function writeLanBind(host, port, profile, home = dshHome()) {
   renameSync2(temp, file);
 }
 
-// packages/dsh-remote-web/src/ingress/tunnel-plan.ts
+// packages/dsh-remote-web/src/ingress/providers/cloudflared.ts
+import { spawn as spawn2 } from "node:child_process";
+import { EventEmitter as EventEmitter2 } from "node:events";
+import { existsSync as existsSync3 } from "node:fs";
+
+// packages/dsh-remote-web/src/ingress/cloudflared.ts
+import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { chmodSync, existsSync as existsSync2, mkdirSync as mkdirSync3, renameSync as renameSync3, rmSync as rmSync2 } from "node:fs";
+import { createWriteStream } from "node:fs";
+import { homedir as homedir2 } from "node:os";
+import { dirname as dirname3, isAbsolute as isAbsolute2, join as join4 } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { execFile } from "node:child_process";
+var CLOUDFLARED_VERSION = "2026.10.7";
+var BINARY_OVERRIDE_ENV = "DSH_REMOTE_CLOUDFLARED_BIN";
+var RELEASE_ASSETS = {
+  "win32-x64": { name: "cloudflared-windows-amd64.exe", compressed: false },
+  "win32-arm64": { name: "cloudflared-windows-arm64.exe", compressed: false },
+  "linux-x64": { name: "cloudflared-linux-amd64", compressed: false },
+  "linux-arm64": { name: "cloudflared-linux-arm64", compressed: false },
+  "linux-arm": { name: "cloudflared-linux-arm", compressed: false },
+  "darwin-x64": { name: "cloudflared-darwin-amd64.tgz", compressed: true },
+  "darwin-arm64": { name: "cloudflared-darwin-arm64.tgz", compressed: true }
+};
+function dshHome2(env = process.env, home = homedir2()) {
+  const raw = env.DSH_HOME;
+  return raw !== void 0 && raw.trim() !== "" ? raw.trim() : join4(home, ".dsh");
+}
+function cloudflaredBinaryPath(env = process.env, home = homedir2()) {
+  const override = env[BINARY_OVERRIDE_ENV];
+  if (override !== void 0 && override.trim() !== "") {
+    const value = override.trim();
+    return isAbsolute2(value) ? value : join4(process.cwd(), value);
+  }
+  return join4(dshHome2(env, home), "dsh-web-pack", "remote-web", "bin", process.platform === "win32" ? "cloudflared.exe" : "cloudflared");
+}
+function releaseAsset(platform, arch) {
+  const asset = RELEASE_ASSETS[`${platform}-${arch}`];
+  if (asset === void 0) {
+    throw new Error(`cloudflared: no release asset for ${platform}/${arch}`);
+  }
+  return asset;
+}
+function assetUrl(version, name2) {
+  return `https://github.com/cloudflare/cloudflared/releases/download/${version}/${name2}`;
+}
+function cloudflaredVersion(binary) {
+  return new Promise((resolve3) => {
+    execFile(binary, ["--version"], { timeout: 1e4, windowsHide: true }, (error, stdout, stderr) => {
+      if (error !== null) {
+        resolve3(void 0);
+        return;
+      }
+      const match = /cloudflared version (\S+)/.exec(`${stdout}
+${stderr}`);
+      resolve3(match?.[1]);
+    });
+  });
+}
+async function downloadCloudflared(options) {
+  const version = options.version ?? CLOUDFLARED_VERSION;
+  const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
+  const fetcher = options.fetch ?? fetch;
+  const asset = releaseAsset(platform, arch);
+  const url = assetUrl(version, asset.name);
+  const log = options.log ?? (() => {
+  });
+  mkdirSync3(dirname3(options.path), { recursive: true });
+  const downloadPath = `${options.path}.download`;
+  log(`downloading ${url}`);
+  const response = await fetcher(url, { redirect: "follow" });
+  if (!response.ok || response.body === null) {
+    throw new Error(`cloudflared: download failed (${response.status} ${response.statusText})`);
+  }
+  await pipeline(Readable.fromWeb(response.body), createWriteStream(downloadPath));
+  let binary = downloadPath;
+  if (asset.compressed) {
+    const extracted = `${downloadPath}.bin`;
+    await new Promise((resolve3, reject) => {
+      execFile("tar", ["-xzf", downloadPath, "-C", dirname3(options.path), "cloudflared"], { windowsHide: true }, (error) => {
+        if (error !== null) reject(error);
+        else resolve3();
+      });
+    });
+    renameSync3(join4(dirname3(options.path), "cloudflared"), extracted);
+    rmSync2(downloadPath, { force: true });
+    binary = extracted;
+  }
+  if (platform !== "win32") chmodSync(binary, 493);
+  renameSync3(binary, options.path);
+  return options.path;
+}
+async function ensureCloudflaredBinary(options = {}) {
+  const path = options.path ?? cloudflaredBinaryPath();
+  const version = options.version ?? CLOUDFLARED_VERSION;
+  if (existsSync2(path)) {
+    const running = await cloudflaredVersion(path);
+    if (running === version) return path;
+  }
+  await downloadCloudflared({ ...options, path, version });
+  const installed = await cloudflaredVersion(path);
+  if (installed !== version) {
+    throw new Error(`cloudflared: ${path} reports ${installed ?? "no version"} after the download, expected ${version}`);
+  }
+  return path;
+}
+var QUICK_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
+var NAMED_CONNECTED = /Registered tunnel connection/;
+function spawnCloudflared(binary, args, options = {}) {
+  const log = options.log ?? (() => {
+  });
+  const child = spawn(binary, args, {
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+    env: { ...process.env, ...options.env }
+  });
+  const handle = new EventEmitter();
+  let announced = false;
+  const scan = (chunk) => {
+    const text = chunk.toString();
+    for (const line of text.split("\n")) {
+      if (line.trim() !== "") log(line.trim());
+    }
+    if (announced) return;
+    const quick = QUICK_URL.exec(text);
+    if (quick !== null) {
+      announced = true;
+      handle.emit("url", quick[0]);
+      return;
+    }
+    if (NAMED_CONNECTED.test(text)) {
+      announced = true;
+      handle.emit("connected");
+    }
+  };
+  child.stdout?.on("data", scan);
+  child.stderr?.on("data", scan);
+  child.once("exit", (code, signal) => {
+    handle.emit("exit", code, signal);
+  });
+  child.once("error", (error) => {
+    handle.emit("error", error);
+  });
+  handle.stop = () => child.kill();
+  return handle;
+}
+function spawnQuickTunnel(binary, targetUrl, flags = {}, log) {
+  const args = ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", targetUrl];
+  for (const [flag, value] of Object.entries(flags)) {
+    if (value === false) continue;
+    args.push(flag);
+    if (value !== true) args.push(value);
+  }
+  return spawnCloudflared(binary, args, { log });
+}
+function spawnNamedTunnel(binary, token, log) {
+  return spawnCloudflared(binary, ["tunnel", "--no-autoupdate", "--protocol", "http2", "run"], {
+    env: { TUNNEL_TOKEN: token },
+    log
+  });
+}
+
+// packages/dsh-remote-web/src/ingress/providers/types.ts
 function isHttpUrl(value) {
   try {
     const url = new URL(value);
@@ -10565,21 +10730,161 @@ function isHttpUrl(value) {
     return false;
   }
 }
-function tunnelPlanOf(value, port) {
-  if (value.tunnel === "quick") return { mode: "quick", targetUrl: `http://127.0.0.1:${String(port)}` };
-  if (value.tunnel !== "named") return { mode: "off" };
-  const host = value.tunnelHost?.trim() ?? "";
-  const token = value.tunnelToken?.trim() ?? "";
-  if (host === "") return { mode: "off", problem: "host-missing" };
-  if (!isHttpUrl(host)) return { mode: "off", problem: "host-invalid" };
-  if (token === "") return { mode: "off", problem: "token-missing" };
-  return { mode: "named", token, publicUrl: host };
+
+// packages/dsh-remote-web/src/ingress/providers/cloudflared.ts
+var BINARY_PROBE_TIMEOUT_MS = 1e4;
+var MAX_BINARY_INSTALL_ATTEMPTS = 3;
+function binaryRuns(executable) {
+  return new Promise((resolvePromise) => {
+    const child = spawn2(executable, ["--version"], { stdio: "ignore" });
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      resolvePromise(false);
+    }, BINARY_PROBE_TIMEOUT_MS);
+    child.once("error", () => {
+      clearTimeout(timer);
+      resolvePromise(false);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolvePromise(code === 0);
+    });
+  });
+}
+function createBinaryReadiness(executable, seams = {}) {
+  const exists = seams.exists ?? existsSync3;
+  const runs = seams.runs ?? binaryRuns;
+  const installBinary = seams.install ?? ((path) => ensureCloudflaredBinary({ path }));
+  const validated = /* @__PURE__ */ new Set();
+  let installs = 0;
+  let lastFailure;
+  return async () => {
+    if (validated.has(executable)) return;
+    if (installs >= MAX_BINARY_INSTALL_ATTEMPTS && lastFailure !== void 0) throw lastFailure;
+    if (exists(executable) && await runs(executable)) {
+      validated.add(executable);
+      return;
+    }
+    installs += 1;
+    try {
+      await installBinary(executable);
+      if (!await runs(executable)) {
+        throw new Error(`the cloudflared binary at ${executable} still does not run after the reinstall`);
+      }
+    } catch (error) {
+      lastFailure = error instanceof Error ? error : new Error(String(error));
+      throw lastFailure;
+    }
+    validated.add(executable);
+  };
+}
+var cloudflaredReady = createBinaryReadiness(cloudflaredBinaryPath());
+async function ensureCloudflaredReady() {
+  await cloudflaredReady();
+}
+var SHARED_TUNNEL_FLAGS = { "--no-autoupdate": true, "--protocol": "http2" };
+function quickTunnelFlags(originHostHeader) {
+  return originHostHeader === void 0 ? { ...SHARED_TUNNEL_FLAGS } : { ...SHARED_TUNNEL_FLAGS, "--http-host-header": originHostHeader };
+}
+function namedTunnelHandle(inner, publicUrl) {
+  const handle = new EventEmitter2();
+  let registered = false;
+  const onConnected = () => {
+    if (registered) return;
+    registered = true;
+    handle.emit("url", publicUrl);
+  };
+  const onExit = (code, signal) => {
+    handle.emit("exit", code, signal);
+  };
+  const onError = (value) => {
+    handle.emit("error", value);
+  };
+  inner.on("connected", onConnected);
+  inner.on("exit", onExit);
+  inner.on("error", onError);
+  handle.stop = () => {
+    inner.off("connected", onConnected);
+    inner.off("exit", onExit);
+    inner.off("error", onError);
+    return inner.stop();
+  };
+  return handle;
+}
+var quickProvider = {
+  id: "quick",
+  // Nothing to ask: the binary does all the work.
+  fields: [],
+  // The Workers relay can sit in front of a quick tunnel and gives it a stable
+  // origin, which is what lets a paired phone keep a bookmark across restarts.
+  relay: "stable-origin",
+  plan() {
+    return { ok: true, settings: {} };
+  },
+  readiness: ensureCloudflaredReady,
+  launch(spec) {
+    return spawnQuickTunnel(
+      cloudflaredBinaryPath(),
+      spec.targetUrl,
+      quickTunnelFlags(spec.settings.originHostHeader)
+    );
+  }
+};
+var namedProvider = {
+  id: "named",
+  fields: [
+    { id: "tunnelHost" },
+    { id: "tunnelToken", secret: true }
+  ],
+  plan(input) {
+    const host = input.tunnelHost?.trim() ?? "";
+    const token = input.tunnelToken?.trim() ?? "";
+    if (host === "") return { ok: false, problem: "host-missing" };
+    if (!isHttpUrl(host)) return { ok: false, problem: "host-invalid" };
+    if (token === "") return { ok: false, problem: "token-missing" };
+    return { ok: true, settings: { publicUrl: host, token } };
+  },
+  publicUrlOf(settings) {
+    return settings.publicUrl;
+  },
+  readiness: ensureCloudflaredReady,
+  launch(spec) {
+    const token = spec.settings.token ?? "";
+    return namedTunnelHandle(spawnNamedTunnel(cloudflaredBinaryPath(), token), spec.settings.publicUrl ?? "");
+  }
+};
+
+// packages/dsh-remote-web/src/ingress/providers/index.ts
+var PROVIDERS = {
+  quick: quickProvider,
+  named: namedProvider
+};
+var PLAN_PROBLEMS = {
+  "host-missing": "the fixed-domain tunnel needs its public hostname",
+  "host-invalid": "the fixed-domain tunnel hostname is not an http(s) URL",
+  "token-missing": "the fixed-domain tunnel needs its Cloudflare tunnel token"
+};
+function planOf(value, port) {
+  const provider = PROVIDERS[value.tunnel ?? ""];
+  if (provider === void 0) return { mode: "off" };
+  const result = provider.plan(value);
+  if (!result.ok) {
+    return result.problem === void 0 ? { mode: "off" } : { mode: "off", problem: result.problem };
+  }
+  return {
+    mode: provider.id,
+    targetUrl: `http://127.0.0.1:${String(port)}`,
+    settings: result.settings
+  };
+}
+function providerOf(id) {
+  return PROVIDERS[id];
 }
 
 // packages/dsh-remote-web/src/ingress/relay-registry.ts
 import { randomBytes as randomBytes4 } from "node:crypto";
-import { existsSync as existsSync2, mkdirSync as mkdirSync3, readFileSync as readFileSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import { dirname as dirname3, join as join4 } from "node:path";
+import { existsSync as existsSync4, mkdirSync as mkdirSync4, readFileSync as readFileSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname4, join as join5 } from "node:path";
 var RELAY_REGISTER_URL = "https://dsh-market.com/api/relay/register";
 var RELAY_UNREGISTER_URL = "https://dsh-market.com/api/relay/unregister";
 var RELAY_BASE_SUFFIX = ".dsh-market.com";
@@ -10589,7 +10894,7 @@ function relayIdentityFile(profile, home = dshHome()) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(profile)) {
     throw new Error(`relay registry: profile ${JSON.stringify(profile)} is not a safe path segment`);
   }
-  return join4(home, "dsh-web-pack", "remote-web", "registry", `${profile}.json`);
+  return join5(home, "dsh-web-pack", "remote-web", "registry", `${profile}.json`);
 }
 function generateRelayIdentity(random = randomBytes4) {
   return {
@@ -10601,7 +10906,7 @@ function generateRelayIdentity(random = randomBytes4) {
 function loadRelayIdentity(profile, home = dshHome(), random = randomBytes4) {
   const file = relayIdentityFile(profile, home);
   try {
-    if (existsSync2(file)) {
+    if (existsSync4(file)) {
       const parsed = JSON.parse(readFileSync3(file, "utf8"));
       if (typeof parsed.id === "string" && RELAY_ID_RE.test(parsed.id) && typeof parsed.secret === "string" && RELAY_SECRET_RE.test(parsed.secret)) {
         return { id: parsed.id, secret: parsed.secret };
@@ -10612,7 +10917,7 @@ function loadRelayIdentity(profile, home = dshHome(), random = randomBytes4) {
     console.warn(`relay registry: could not read ${file} (${error instanceof Error ? error.message : String(error)}) \u2014 reminting`);
   }
   const identity = generateRelayIdentity(random);
-  mkdirSync3(dirname3(file), { recursive: true });
+  mkdirSync4(dirname4(file), { recursive: true });
   writeFileSync3(file, JSON.stringify({ id: identity.id, secret: identity.secret }, null, 2) + "\n", { mode: 384 });
   return identity;
 }
@@ -10761,199 +11066,9 @@ function createInnerAuth(launchUrl, fetchImpl = fetch) {
 }
 
 // packages/dsh-remote-web/src/ingress/tunnel.ts
-import { existsSync as existsSync4 } from "node:fs";
-import { spawn as spawn2 } from "node:child_process";
-import { EventEmitter as EventEmitter2 } from "node:events";
-
-// packages/dsh-remote-web/src/ingress/cloudflared.ts
-import { spawn } from "node:child_process";
-import { EventEmitter } from "node:events";
-import { chmodSync, existsSync as existsSync3, mkdirSync as mkdirSync4, renameSync as renameSync3, rmSync as rmSync2 } from "node:fs";
-import { createWriteStream } from "node:fs";
-import { homedir as homedir2 } from "node:os";
-import { dirname as dirname4, isAbsolute as isAbsolute2, join as join5 } from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import { execFile } from "node:child_process";
-var CLOUDFLARED_VERSION = "2026.10.7";
-var BINARY_OVERRIDE_ENV = "DSH_REMOTE_CLOUDFLARED_BIN";
-var RELEASE_ASSETS = {
-  "win32-x64": { name: "cloudflared-windows-amd64.exe", compressed: false },
-  "win32-arm64": { name: "cloudflared-windows-arm64.exe", compressed: false },
-  "linux-x64": { name: "cloudflared-linux-amd64", compressed: false },
-  "linux-arm64": { name: "cloudflared-linux-arm64", compressed: false },
-  "linux-arm": { name: "cloudflared-linux-arm", compressed: false },
-  "darwin-x64": { name: "cloudflared-darwin-amd64.tgz", compressed: true },
-  "darwin-arm64": { name: "cloudflared-darwin-arm64.tgz", compressed: true }
-};
-function dshHome2(env = process.env, home = homedir2()) {
-  const raw = env.DSH_HOME;
-  return raw !== void 0 && raw.trim() !== "" ? raw.trim() : join5(home, ".dsh");
-}
-function cloudflaredBinaryPath(env = process.env, home = homedir2()) {
-  const override = env[BINARY_OVERRIDE_ENV];
-  if (override !== void 0 && override.trim() !== "") {
-    const value = override.trim();
-    return isAbsolute2(value) ? value : join5(process.cwd(), value);
-  }
-  return join5(dshHome2(env, home), "dsh-web-pack", "remote-web", "bin", process.platform === "win32" ? "cloudflared.exe" : "cloudflared");
-}
-function releaseAsset(platform, arch) {
-  const asset = RELEASE_ASSETS[`${platform}-${arch}`];
-  if (asset === void 0) {
-    throw new Error(`cloudflared: no release asset for ${platform}/${arch}`);
-  }
-  return asset;
-}
-function assetUrl(version, name2) {
-  return `https://github.com/cloudflare/cloudflared/releases/download/${version}/${name2}`;
-}
-function cloudflaredVersion(binary) {
-  return new Promise((resolve3) => {
-    execFile(binary, ["--version"], { timeout: 1e4, windowsHide: true }, (error, stdout, stderr) => {
-      if (error !== null) {
-        resolve3(void 0);
-        return;
-      }
-      const match = /cloudflared version (\S+)/.exec(`${stdout}
-${stderr}`);
-      resolve3(match?.[1]);
-    });
-  });
-}
-async function downloadCloudflared(options) {
-  const version = options.version ?? CLOUDFLARED_VERSION;
-  const platform = options.platform ?? process.platform;
-  const arch = options.arch ?? process.arch;
-  const fetcher = options.fetch ?? fetch;
-  const asset = releaseAsset(platform, arch);
-  const url = assetUrl(version, asset.name);
-  const log = options.log ?? (() => {
-  });
-  mkdirSync4(dirname4(options.path), { recursive: true });
-  const downloadPath = `${options.path}.download`;
-  log(`downloading ${url}`);
-  const response = await fetcher(url, { redirect: "follow" });
-  if (!response.ok || response.body === null) {
-    throw new Error(`cloudflared: download failed (${response.status} ${response.statusText})`);
-  }
-  await pipeline(Readable.fromWeb(response.body), createWriteStream(downloadPath));
-  let binary = downloadPath;
-  if (asset.compressed) {
-    const extracted = `${downloadPath}.bin`;
-    await new Promise((resolve3, reject) => {
-      execFile("tar", ["-xzf", downloadPath, "-C", dirname4(options.path), "cloudflared"], { windowsHide: true }, (error) => {
-        if (error !== null) reject(error);
-        else resolve3();
-      });
-    });
-    renameSync3(join5(dirname4(options.path), "cloudflared"), extracted);
-    rmSync2(downloadPath, { force: true });
-    binary = extracted;
-  }
-  if (platform !== "win32") chmodSync(binary, 493);
-  renameSync3(binary, options.path);
-  return options.path;
-}
-async function ensureCloudflaredBinary(options = {}) {
-  const path = options.path ?? cloudflaredBinaryPath();
-  const version = options.version ?? CLOUDFLARED_VERSION;
-  if (existsSync3(path)) {
-    const running = await cloudflaredVersion(path);
-    if (running === version) return path;
-  }
-  await downloadCloudflared({ ...options, path, version });
-  const installed = await cloudflaredVersion(path);
-  if (installed !== version) {
-    throw new Error(`cloudflared: ${path} reports ${installed ?? "no version"} after the download, expected ${version}`);
-  }
-  return path;
-}
-var QUICK_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/;
-var NAMED_CONNECTED = /Registered tunnel connection/;
-function spawnCloudflared(binary, args, options = {}) {
-  const log = options.log ?? (() => {
-  });
-  const child = spawn(binary, args, {
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-    env: { ...process.env, ...options.env }
-  });
-  const handle = new EventEmitter();
-  let announced = false;
-  const scan = (chunk) => {
-    const text = chunk.toString();
-    for (const line of text.split("\n")) {
-      if (line.trim() !== "") log(line.trim());
-    }
-    if (announced) return;
-    const quick = QUICK_URL.exec(text);
-    if (quick !== null) {
-      announced = true;
-      handle.emit("url", quick[0]);
-      return;
-    }
-    if (NAMED_CONNECTED.test(text)) {
-      announced = true;
-      handle.emit("connected");
-    }
-  };
-  child.stdout?.on("data", scan);
-  child.stderr?.on("data", scan);
-  child.once("exit", (code, signal) => {
-    handle.emit("exit", code, signal);
-  });
-  child.once("error", (error) => {
-    handle.emit("error", error);
-  });
-  handle.stop = () => child.kill();
-  return handle;
-}
-function spawnQuickTunnel(binary, targetUrl, flags = {}, log) {
-  const args = ["tunnel", "--no-autoupdate", "--protocol", "http2", "--url", targetUrl];
-  for (const [flag, value] of Object.entries(flags)) {
-    if (value === false) continue;
-    args.push(flag);
-    if (value !== true) args.push(value);
-  }
-  return spawnCloudflared(binary, args, { log });
-}
-function spawnNamedTunnel(binary, token, log) {
-  return spawnCloudflared(binary, ["tunnel", "--no-autoupdate", "--protocol", "http2", "run"], {
-    env: { TUNNEL_TOKEN: token },
-    log
-  });
-}
-
-// packages/dsh-remote-web/src/ingress/tunnel.ts
 function sameTarget(left, right) {
   if (left === void 0) return false;
   return JSON.stringify(left) === JSON.stringify(right);
-}
-function namedTunnelHandle(inner, publicUrl) {
-  const handle = new EventEmitter2();
-  let registered = false;
-  const onConnected = () => {
-    if (registered) return;
-    registered = true;
-    handle.emit("url", publicUrl);
-  };
-  const onExit = (code, signal) => {
-    handle.emit("exit", code, signal);
-  };
-  const onError = (value) => {
-    handle.emit("error", value);
-  };
-  inner.on("connected", onConnected);
-  inner.on("exit", onExit);
-  inner.on("error", onError);
-  handle.stop = () => {
-    inner.off("connected", onConnected);
-    inner.off("exit", onExit);
-    inner.off("error", onError);
-    return inner.stop();
-  };
-  return handle;
 }
 async function probeTunnelUrl(url, timeoutMs) {
   const controller = new AbortController();
@@ -10978,74 +11093,19 @@ async function probeTunnelUrl(url, timeoutMs) {
 async function defaultProbe(url, timeoutMs) {
   return await probeTunnelUrl(url, timeoutMs);
 }
-var BINARY_PROBE_TIMEOUT_MS = 1e4;
-function binaryRuns(executable) {
-  return new Promise((resolvePromise) => {
-    const child = spawn2(executable, ["--version"], { stdio: "ignore" });
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      resolvePromise(false);
-    }, BINARY_PROBE_TIMEOUT_MS);
-    child.once("error", () => {
-      clearTimeout(timer);
-      resolvePromise(false);
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      resolvePromise(code === 0);
-    });
-  });
-}
-function createBinaryReadiness(executable, seams = {}) {
-  const exists = seams.exists ?? existsSync4;
-  const runs = seams.runs ?? binaryRuns;
-  const installBinary = seams.install ?? ((path) => ensureCloudflaredBinary({ path }));
-  const validated = /* @__PURE__ */ new Set();
-  let installs = 0;
-  let lastFailure;
-  return async () => {
-    if (validated.has(executable)) return;
-    if (installs >= MAX_BINARY_INSTALL_ATTEMPTS && lastFailure !== void 0) throw lastFailure;
-    if (exists(executable) && await runs(executable)) {
-      validated.add(executable);
-      return;
-    }
-    installs += 1;
-    try {
-      await installBinary(executable);
-      if (!await runs(executable)) {
-        throw new Error(`the cloudflared binary at ${executable} still does not run after the reinstall`);
-      }
-    } catch (error) {
-      lastFailure = error instanceof Error ? error : new Error(String(error));
-      throw lastFailure;
-    }
-    validated.add(executable);
-  };
-}
-var MAX_BINARY_INSTALL_ATTEMPTS = 3;
 var DEFAULT_HEALTH_CHECK_INTERVAL_MS = 6e4;
 var DEFAULT_HEALTH_CHECK_FAILURES = 2;
 var DEFAULT_PROBE_TIMEOUT_MS = 1e4;
-var defaultBinaryReadiness = createBinaryReadiness(cloudflaredBinaryPath());
-async function defaultEnsureBinary() {
-  await defaultBinaryReadiness();
-}
-var SHARED_TUNNEL_FLAGS = { "--no-autoupdate": true, "--protocol": "http2" };
-function quickTunnelFlags(originHostHeader) {
-  return originHostHeader === void 0 ? { ...SHARED_TUNNEL_FLAGS } : { ...SHARED_TUNNEL_FLAGS, "--http-host-header": originHostHeader };
-}
 function defaultFactory(target) {
-  const binary = cloudflaredBinaryPath();
-  if (target.kind === "quick") {
-    return spawnQuickTunnel(binary, target.targetUrl, quickTunnelFlags(target.originHostHeader));
-  }
-  return namedTunnelHandle(spawnNamedTunnel(binary, target.token), target.publicUrl);
+  return providerOf(target.provider).launch({ targetUrl: target.targetUrl, settings: target.settings });
+}
+async function defaultEnsureReady(target) {
+  await providerOf(target.provider).readiness();
 }
 var nodeTimer = { setTimeout, clearTimeout };
 var TunnelManager = class {
   factory;
-  ensureBinary;
+  ensureReady;
   urlTimeoutMs;
   restartBaseMs;
   restartMaxMs;
@@ -11064,18 +11124,18 @@ var TunnelManager = class {
   healthTimer;
   healthFailures = 0;
   attempts = 0;
-  // Generation counter: a stale ensureBinary resolution from an earlier
+  // Generation counter: a stale ensureReady resolution from an earlier
   // start() must not spawn a second handle after a stop/start cycle.
   generation = 0;
   stopping = false;
   urlListeners = /* @__PURE__ */ new Set();
   phaseListeners = /* @__PURE__ */ new Set();
   /**
-   * @param options - seams; defaults spawn the real quick tunnel.
+   * @param options - seams; defaults resolve the target's provider.
    */
   constructor(options = {}) {
     this.factory = options.factory ?? defaultFactory;
-    this.ensureBinary = options.ensureBinary ?? defaultEnsureBinary;
+    this.ensureReady = options.ensureReady ?? defaultEnsureReady;
     this.urlTimeoutMs = options.urlTimeoutMs ?? 3e4;
     this.restartBaseMs = options.restartBaseMs ?? 5e3;
     this.restartMaxMs = options.restartMaxMs ?? 6e4;
@@ -11096,19 +11156,17 @@ var TunnelManager = class {
   /**
    * Start (or keep) a tunnel toward `target`. Restarting with a different
    * target tears the old tunnel down first; restarting with the same target
-   * while running is a no-op. A string is the quick mode's local target URL.
+   * while running is a no-op.
    *
-   * In quick mode the URL surfaces when cloudflared mints the ephemeral
-   * trycloudflare hostname; in named mode the fixed `publicUrl` surfaces
-   * once the first edge connection registers (see {@link namedTunnelHandle}).
-   * @param target - what to run (a string means quick toward that local URL).
+   * The URL surfaces when the backend reports it: a minted hostname for a quick
+   * tunnel, the first registered edge connection for a named one.
+   * @param target - the backend, its local origin, and its settings.
    */
   start(target) {
-    const resolved = typeof target === "string" ? { kind: "quick", targetUrl: target } : target;
-    if (sameTarget(this.target, resolved) && (this.phase === "starting" || this.phase === "running")) return;
+    if (sameTarget(this.target, target) && (this.phase === "starting" || this.phase === "running")) return;
     this.teardown();
     this.stopping = false;
-    this.target = resolved;
+    this.target = target;
     this.attempts = 0;
     this.generation += 1;
     this.attempt();
@@ -11141,13 +11199,14 @@ var TunnelManager = class {
   attempt() {
     if (this.stopping || this.target === void 0) return;
     const gen = this.generation;
+    const target = this.target;
     this.setPhase("starting");
     this.handle = void 0;
     this.url = void 0;
     this.error = void 0;
-    void this.ensureBinary().then(() => {
+    void this.ensureReady(target).then(() => {
       if (this.stopping || this.target === void 0 || gen !== this.generation) return;
-      const handle = this.factory(this.target);
+      const handle = this.factory(target);
       this.handle = handle;
       this.urlTimer = this.timer.setTimeout(() => {
         this.fail("timed out waiting for the tunnel URL");
@@ -11167,7 +11226,7 @@ var TunnelManager = class {
     }).catch((value) => {
       if (this.stopping || this.target === void 0 || gen !== this.generation) return;
       const message = value instanceof Error ? value.message : String(value);
-      this.fail(`could not obtain the cloudflared binary: ${message}`);
+      this.fail(`could not prepare the tunnel backend: ${message}`);
     });
   }
   handleUrl(value) {
@@ -11188,14 +11247,11 @@ var TunnelManager = class {
     }
   }
   /**
-   * Watch the readiness of a running tunnel. cloudflared can keep its process
-   * (and its metrics port) alive while every edge connection is gone, leaving
-   * a minted hostname that no longer resolves: the manager used to report
-   * 'running' forever and the relay kept forwarding to that dead address, so
-   * the phone hit Cloudflare 1016 instead of the relay's offline page
-   * (issue #1723). A bounded number of consecutive probe failures ends the
-   * attempt through the ordinary fail/backoff path, which mints a new URL and
-   * re-announces the relay.
+   * Watch the readiness of a running tunnel. A backend can keep its process
+   * alive while every edge connection is gone, leaving an address that no
+   * longer resolves: a bounded number of consecutive probe failures ends the
+   * attempt through the ordinary fail/backoff path.
+   * @param url - the URL to probe until it stops answering.
    */
   startHealthWatch(url) {
     this.stopHealthWatch();
@@ -11337,12 +11393,13 @@ var PublicBaseKeeper = class {
     this.emit();
   }
   /**
-   * The tunnel left `running` (starting again, or failed). A named tunnel's
-   * fixed hostname stays trusted; a quick tunnel's previous host stays
-   * trusted for the grace window, then is dropped if nothing replaced it.
+   * The tunnel left `running` (starting again, or failed). A backend with a
+   * fixed public host keeps it: the address a reconnect will serve is the one
+   * already published. Only an ephemeral backend (quick) mints a new hostname,
+   * so its previous host stays trusted for the grace window.
    */
   markReconnecting() {
-    if (this.mode === "named") return;
+    if (this.mode !== "quick") return;
     this.startGrace();
   }
   /** Forget everything (teardown, or a mode change that stops the tunnel). */
@@ -11427,11 +11484,6 @@ var UUID_POLYFILL_SCRIPT = [
 
 // packages/dsh-remote-web/src/runtime/remote-runtime.ts
 var SWEEP_INTERVAL_MS = 1e4;
-var TUNNEL_PROBLEMS = {
-  "host-missing": "the fixed-domain tunnel needs its public hostname",
-  "host-invalid": "the fixed-domain tunnel hostname is not an http(s) URL",
-  "token-missing": "the fixed-domain tunnel needs its Cloudflare tunnel token"
-};
 var APP_SHELL_TTL_MS = 3e4;
 var RemoteRuntime = class {
   ctx;
@@ -11543,31 +11595,36 @@ var RemoteRuntime = class {
     const value = this.resolve();
     this.service.config = pairingConfigOf(value);
     this.scheduleLanBindWork();
-    const plan = value.enabled ? tunnelPlanOf(value, this.ctx.webServer.port) : { mode: "off" };
+    const plan = value.enabled ? planOf(value, this.ctx.webServer.port) : { mode: "off" };
     this.tunnelMode = plan.mode;
     this.publicBase.setMode(plan.mode);
-    if (plan.mode === "quick") {
-      const liveTunnelUrl = this.publicBase.quickUrl();
-      if (liveTunnelUrl !== void 0) {
-        const registrar2 = this.ensureRelayRegistrar();
-        if (registrar2 !== void 0) this.announceRelay(registrar2, liveTunnelUrl);
-      }
-      const registrar = this.ensureRelayRegistrar();
-      const originHostHeader = registrar === void 0 ? void 0 : new URL(registrar.baseUrl).host;
-      this.tunnel.start(originHostHeader === void 0 ? plan.targetUrl : { kind: "quick", targetUrl: plan.targetUrl, originHostHeader });
-    } else if (plan.mode === "named") {
-      this.disposeRelayRegistrar();
-      this.publicBase.markRunning(plan.publicUrl);
-      this.tunnel.start({ kind: "named", token: plan.token, publicUrl: plan.publicUrl });
-    } else {
+    if (plan.mode === "off") {
       this.disposeRelayRegistrar();
       this.tunnel.stop();
       this.publicBase.reset();
       if (plan.problem !== void 0) {
-        const message = TUNNEL_PROBLEMS[plan.problem];
+        const message = PLAN_PROBLEMS[plan.problem];
         console.warn(`dsh-remote-web: ${message}`);
         this.service.setTunnelStatus({ state: "failed", error: message });
       }
+    } else {
+      const provider = providerOf(plan.mode);
+      let settings = plan.settings;
+      if (provider.relay === "stable-origin") {
+        const liveTunnelUrl = this.publicBase.quickUrl();
+        if (liveTunnelUrl !== void 0) {
+          const registrar2 = this.ensureRelayRegistrar();
+          if (registrar2 !== void 0) this.announceRelay(registrar2, liveTunnelUrl);
+        }
+        const registrar = this.ensureRelayRegistrar();
+        const originHostHeader = registrar === void 0 ? void 0 : new URL(registrar.baseUrl).host;
+        if (originHostHeader !== void 0) settings = { ...settings, originHostHeader };
+      } else {
+        this.disposeRelayRegistrar();
+      }
+      const knownUrl = provider.publicUrlOf?.(settings);
+      if (knownUrl !== void 0) this.publicBase.markRunning(knownUrl);
+      this.tunnel.start({ provider: plan.mode, targetUrl: plan.targetUrl, settings });
     }
     if (!value.enabled) {
       this.service.pause();
@@ -11752,7 +11809,8 @@ var RemoteRuntime = class {
     if (info.phase === "running" && info.url !== void 0) {
       this.publicBase.markRunning(info.url);
       this.service.setTunnelStatus({ state: "running", url: info.url });
-      const registrar = this.tunnelMode === "quick" ? this.ensureRelayRegistrar() : void 0;
+      const relayed = this.tunnelMode !== "off" && providerOf(this.tunnelMode).relay === "stable-origin";
+      const registrar = relayed ? this.ensureRelayRegistrar() : void 0;
       if (registrar !== void 0) this.announceRelay(registrar, info.url);
       this.runPostureProbe();
     } else if (info.phase === "starting") {
