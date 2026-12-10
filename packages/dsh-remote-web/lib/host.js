@@ -10721,6 +10721,17 @@ function spawnNamedTunnel(binary, token, log) {
   });
 }
 
+// packages/dsh-remote-web/src/ingress-catalog.ts
+var INGRESS_OPTIONS = [
+  { id: "off", fields: [] },
+  { id: "quick", fields: [] },
+  { id: "named", fields: [{ id: "tunnelHost" }, { id: "tunnelToken", secret: true }] },
+  { id: "tailscale", fields: [] }
+];
+function ingressOption(id) {
+  return INGRESS_OPTIONS.find((option) => option.id === id);
+}
+
 // packages/dsh-remote-web/src/ingress/providers/types.ts
 function isHttpUrl(value) {
   try {
@@ -10814,7 +10825,7 @@ function namedTunnelHandle(inner, publicUrl) {
 var quickProvider = {
   id: "quick",
   // Nothing to ask: the binary does all the work.
-  fields: [],
+  fields: ingressOption("quick")?.fields ?? [],
   // The Workers relay can sit in front of a quick tunnel and gives it a stable
   // origin, which is what lets a paired phone keep a bookmark across restarts.
   relay: "stable-origin",
@@ -10832,10 +10843,7 @@ var quickProvider = {
 };
 var namedProvider = {
   id: "named",
-  fields: [
-    { id: "tunnelHost" },
-    { id: "tunnelToken", secret: true }
-  ],
+  fields: ingressOption("named")?.fields ?? [],
   plan(input) {
     const host = input.tunnelHost?.trim() ?? "";
     const token = input.tunnelToken?.trim() ?? "";
@@ -10854,10 +10862,157 @@ var namedProvider = {
   }
 };
 
+// packages/dsh-remote-web/src/ingress/providers/tailscale.ts
+import { execFile as execFile2 } from "node:child_process";
+import { EventEmitter as EventEmitter3 } from "node:events";
+var BINARY_OVERRIDE_ENV2 = "DSH_REMOTE_TAILSCALE_BIN";
+var FUNNEL_HTTPS_PORT = "443";
+var COMMAND_TIMEOUT_MS = 2e4;
+function tailscaleBinaryPath(env = process.env, platform = process.platform) {
+  const override = env[BINARY_OVERRIDE_ENV2];
+  if (override !== void 0 && override.trim() !== "") return override.trim();
+  if (platform === "win32") return "C:\\Program Files\\Tailscale\\tailscale.exe";
+  if (platform === "darwin") return "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
+  return "/usr/bin/tailscale";
+}
+function runTailscale(binary, args) {
+  return new Promise((resolve3, reject) => {
+    execFile2(binary, [...args], { timeout: COMMAND_TIMEOUT_MS, windowsHide: true }, (error, stdout, stderr) => {
+      if (error !== null && error.code === "ENOENT") {
+        reject(new Error(`Tailscale is not installed (looked for ${binary}); install it or set ${BINARY_OVERRIDE_ENV2}`));
+        return;
+      }
+      if (error !== null && typeof error.code !== "number") {
+        reject(error);
+        return;
+      }
+      resolve3({ code: error === null ? 0 : Number(error.code ?? 1), stdout, stderr });
+    });
+  });
+}
+function backendStateOf(stdout) {
+  try {
+    const status = JSON.parse(stdout);
+    return typeof status.BackendState === "string" ? status.BackendState : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function dnsNameOf(stdout) {
+  try {
+    const status = JSON.parse(stdout);
+    const name2 = status.Self?.DNSName;
+    if (typeof name2 !== "string" || name2 === "") return void 0;
+    return name2.replace(/\.$/, "").toLowerCase();
+  } catch {
+    return void 0;
+  }
+}
+function funnelFailureOf(result) {
+  const text = `${result.stdout}
+${result.stderr}`;
+  if (/Funnel is not enabled on your tailnet/i.test(text)) {
+    return "Tailscale Funnel is not enabled for this tailnet; open the enable link Tailscale printed and retry";
+  }
+  if (/not logged in|NeedsLogin/i.test(text)) {
+    return "Tailscale is not logged in on this machine; run `tailscale up` and retry";
+  }
+  const line = text.split("\n").map((part) => part.trim()).find((part) => part !== "");
+  return line === void 0 ? `tailscale funnel failed (exit ${String(result.code)})` : line;
+}
+function portOf(targetUrl) {
+  try {
+    return new URL(targetUrl).port;
+  } catch {
+    return "";
+  }
+}
+function createTailscaleProvider(seams = {}) {
+  const binary = () => seams.binary ?? tailscaleBinaryPath();
+  const run = seams.run ?? runTailscale;
+  const log = seams.log ?? (() => {
+  });
+  return {
+    id: "tailscale",
+    // Funnel needs no input: the node's tailnet name is the public hostname.
+    fields: [],
+    plan() {
+      return { ok: true, settings: {} };
+    },
+    async readiness() {
+      let status;
+      try {
+        status = await run(binary(), ["status", "--json"]);
+      } catch (error) {
+        throw error instanceof Error ? error : new Error(String(error));
+      }
+      const state = backendStateOf(status.stdout);
+      if (state === void 0) {
+        throw new Error("tailscale status did not report a backend state; is the Tailscale daemon running?");
+      }
+      if (state === "NeedsLogin" || state === "NoState") {
+        throw new Error("Tailscale is not logged in on this machine; run `tailscale up` and retry");
+      }
+      if (state !== "Running") {
+        throw new Error(`Tailscale is not running (state: ${state})`);
+      }
+    },
+    launch(spec) {
+      const handle = new EventEmitter3();
+      const port = portOf(spec.targetUrl);
+      let stopped = false;
+      const fail = (message) => {
+        log(message);
+        handle.emit("error", new Error(message));
+        handle.emit("exit", 1, null);
+      };
+      void (async () => {
+        if (port === "") {
+          fail(`the local origin ${spec.targetUrl} names no port`);
+          return;
+        }
+        const enabled = await run(binary(), ["funnel", "--bg", port]).catch((error) => {
+          fail(error instanceof Error ? error.message : String(error));
+          return void 0;
+        });
+        if (enabled === void 0 || stopped) return;
+        if (enabled.code !== 0) {
+          fail(funnelFailureOf(enabled));
+          return;
+        }
+        const [verification, status] = await Promise.all([
+          run(binary(), ["funnel", "status"]),
+          run(binary(), ["status", "--json"])
+        ]).catch((error) => {
+          fail(error instanceof Error ? error.message : String(error));
+          return void 0;
+        });
+        if (verification === void 0 || stopped) return;
+        const host = dnsNameOf(status?.stdout ?? "");
+        const serving = verification.code === 0 && verification.stdout.includes(`127.0.0.1:${port}`);
+        if (host === void 0 || !serving) {
+          fail("tailscale funnel did not confirm the mapping to this server");
+          return;
+        }
+        handle.emit("url", `https://${host}/`);
+      })();
+      handle.stop = () => {
+        if (stopped) return true;
+        stopped = true;
+        void run(binary(), ["funnel", `--https=${FUNNEL_HTTPS_PORT}`, "off"]).catch(() => void 0);
+        return true;
+      };
+      return handle;
+    }
+  };
+}
+var tailscaleProvider = createTailscaleProvider();
+
 // packages/dsh-remote-web/src/ingress/providers/index.ts
 var PROVIDERS = {
   quick: quickProvider,
-  named: namedProvider
+  named: namedProvider,
+  tailscale: tailscaleProvider
 };
 var PLAN_PROBLEMS = {
   "host-missing": "the fixed-domain tunnel needs its public hostname",

@@ -19,6 +19,7 @@ import {
   spawnNamedTunnel,
   spawnQuickTunnel,
 } from '../cloudflared.ts'
+import { ingressOption } from '../../ingress-catalog.ts'
 import { isHttpUrl, type IngressHandle, type IngressProvider } from './types.ts'
 
 /** Time box for the `--version` probe that validates a staged binary. */
@@ -181,7 +182,7 @@ export function namedTunnelHandle(inner: NamedTunnelProcess, publicUrl: string):
 export const quickProvider: IngressProvider = {
   id: 'quick',
   // Nothing to ask: the binary does all the work.
-  fields: [],
+  fields: ingressOption('quick')?.fields ?? [],
   // The Workers relay can sit in front of a quick tunnel and gives it a stable
   // origin, which is what lets a paired phone keep a bookmark across restarts.
   relay: 'stable-origin',
@@ -201,10 +202,7 @@ export const quickProvider: IngressProvider = {
 /** The Cloudflare account tunnel: a hostname the operator maps once. */
 export const namedProvider: IngressProvider = {
   id: 'named',
-  fields: [
-    { id: 'tunnelHost' },
-    { id: 'tunnelToken', secret: true },
-  ],
+  fields: ingressOption('named')?.fields ?? [],
   plan(input) {
     const host = input.tunnelHost?.trim() ?? ''
     const token = input.tunnelToken?.trim() ?? ''

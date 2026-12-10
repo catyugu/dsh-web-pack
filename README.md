@@ -7,7 +7,7 @@ switchable row per plugin, each with its own icon and its own browser half.
 | --- | --- |
 | `dsh-better-session` | Regenerate or edit any question; set the compaction settings of one session or of the whole install. |
 | `dsh-session-cleanup` | Delete sessions, clear archived ones, reclaim attachment bytes. |
-| `dsh-remote-web` | Scan-to-pair remote access: the QR beside settings pairs phones and computers into the same GUI, over the LAN or a Cloudflare tunnel. |
+| `dsh-remote-web` | Scan-to-pair remote access: the QR beside settings pairs phones and computers into the same GUI, over the LAN or a public tunnel (Cloudflare or Tailscale Funnel). |
 
 ## Requirements
 

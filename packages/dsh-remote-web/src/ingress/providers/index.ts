@@ -9,12 +9,14 @@
  */
 
 import { namedProvider, quickProvider } from './cloudflared.ts'
+import { tailscaleProvider } from './tailscale.ts'
 import type { IngressProvider, PlanInput, PlanProblem, ProviderId } from './types.ts'
 
 /** Every backend this row ships, keyed by the `tunnel` value that selects it. */
 export const PROVIDERS: Record<ProviderId, IngressProvider> = {
   quick: quickProvider,
   named: namedProvider,
+  tailscale: tailscaleProvider,
 }
 
 /** Why a plan refused, in the words the panel and the log show. */

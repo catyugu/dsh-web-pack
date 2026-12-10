@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.6.0
+
+Public access gained a second backend: Tailscale Funnel. Every backend now
+sits behind one provider contract, so adding another no longer touches the
+tunnel manager, the runtime, the pairing gate or the public-base keeper.
+
+### Added
+
+- `tunnel: tailscale` enables Tailscale Funnel on the local port and publishes
+  the GUI at the node's fixed `https://<machine>.<tailnet>.ts.net` address:
+  no domain, token or download involved. The settings card offers it as a
+  fourth public-access option, and a refused Funnel (tailnet not opted in,
+  node not logged in, daemon not running) is reported as one readable line.
+- `DSH_REMOTE_TAILSCALE_BIN` points the provider at a non-default
+  `tailscale` binary. Stopping the row removes the HTTPS:443 mapping it
+  created.
+
+### Changed
+
+- `src/ingress/providers/` owns each backend behind `IngressProvider`
+  (settings fields, planning, readiness, launch, optional relay capability);
+  `providers/index.ts` is the only registry. `tunnel-plan.ts` is gone and
+  the runtime no longer branches on a mode name.
+- `src/ingress-catalog.ts` is the single table of public-access options and
+  their fields, read by both the settings form and the provider registry.
+
 ## 0.5.5
 
 Re-sending a question keeps the images and files it carried.
@@ -309,3 +335,4 @@ two packages, each with its own icon and its own switch.
   reclaim attachment bytes.
 - `cordis.patch.yml` inserts one row per package, so the plugin manager shows both
   sub-components with their own titles, descriptions, and icons.
+

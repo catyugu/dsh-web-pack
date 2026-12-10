@@ -8,16 +8,13 @@
  * strings and its tests.
  */
 
+import type { IngressFieldSpec, IngressProviderId } from '../../ingress-catalog.ts'
+
 /** The ids a `tunnel` setting resolves to; `off` is the absence of a provider. */
-export type ProviderId = 'quick' | 'named'
+export type ProviderId = IngressProviderId
 
 /** One scalar setting a provider reads; labels and validation live in the client. */
-export interface ProviderField {
-  /** Config key the settings form edits (flat and scalar by contract). */
-  id: 'tunnelHost' | 'tunnelToken'
-  /** Secret fields are redacted from every read-back view. */
-  secret?: boolean
-}
+export type ProviderField = IngressFieldSpec
 
 /** The settings slice a provider plans from. */
 export interface PlanInput {

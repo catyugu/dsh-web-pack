@@ -9,6 +9,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { namedTunnelProblem } from '../src/client/settings/tunnel-readiness.ts'
 import { planOf, providerOf } from '../src/ingress/providers/index.ts'
+import {
+  backendStateOf,
+  createTailscaleProvider,
+  dnsNameOf,
+  tailscaleBinaryPath,
+} from '../src/ingress/providers/tailscale.ts'
 
 test('a complete named tunnel has nothing to report', () => {
   assert.equal(namedTunnelProblem({
@@ -102,4 +108,94 @@ test('a provider publishes a pre-launch host only when its address is fixed', ()
   // that already knows its hostname.
   assert.equal(providerOf('named').publicUrlOf?.({ publicUrl: 'https://dsh.example.com' }), 'https://dsh.example.com')
   assert.equal(providerOf('quick').publicUrlOf, undefined)
+  assert.equal(providerOf('tailscale').publicUrlOf, undefined)
+})
+
+test('a tailscale plan asks for nothing and runs the backend as-is', () => {
+  assert.deepEqual(planOf({ tunnel: 'tailscale' }, 3080), {
+    mode: 'tailscale',
+    targetUrl: 'http://127.0.0.1:3080',
+    settings: {},
+  })
+})
+
+/** One tailscale CLI answering by argv, so no real daemon is involved. */
+function fakeTailscale(answers) {
+  return async (_binary, args) => {
+    const key = args.join(' ')
+    const answer = answers[key]
+    if (answer === undefined) throw new Error(`unexpected tailscale call: ${key}`)
+    if (answer instanceof Error) throw answer
+    return answer
+  }
+}
+
+const RUNNING = JSON.stringify({ BackendState: 'Running', Self: { DNSName: 'laptop.tail1.ts.net.' } })
+
+/** Wait for one handle event, or fail after a timeout. */
+function once(handle, event) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`timed out waiting for ${event}`)), 5_000)
+    handle.once(event, (...args) => { clearTimeout(timer); resolve(args) })
+  })
+}
+
+test('the tailscale binary resolves per platform, and the override wins', () => {
+  assert.equal(tailscaleBinaryPath({}, 'win32'), 'C:\\Program Files\\Tailscale\\tailscale.exe')
+  assert.equal(tailscaleBinaryPath({}, 'darwin'), '/Applications/Tailscale.app/Contents/MacOS/Tailscale')
+  assert.equal(tailscaleBinaryPath({}, 'linux'), '/usr/bin/tailscale')
+  assert.equal(tailscaleBinaryPath({ DSH_REMOTE_TAILSCALE_BIN: '/opt/ts' }, 'linux'), '/opt/ts')
+})
+
+test('tailscale status is read as a backend state and a node name', () => {
+  assert.equal(backendStateOf(RUNNING), 'Running')
+  assert.equal(dnsNameOf(RUNNING), 'laptop.tail1.ts.net')
+  assert.equal(backendStateOf('not json'), undefined)
+  assert.equal(dnsNameOf('{}'), undefined)
+})
+
+test('a logged-out node is refused before any funnel is enabled', async () => {
+  const provider = createTailscaleProvider({
+    binary: 'tailscale',
+    run: fakeTailscale({
+      'status --json': { code: 0, stdout: JSON.stringify({ BackendState: 'NeedsLogin' }), stderr: '' },
+    }),
+  })
+  await assert.rejects(provider.readiness(), /not logged in/)
+})
+
+test('a missing binary is reported as not installed', async () => {
+  const provider = createTailscaleProvider({ binary: '/nowhere/tailscale' })
+  await assert.rejects(provider.readiness(), /not installed/)
+})
+
+test('enabling funnel surfaces the tailnet hostname, and a refusal is translated', async () => {
+  const enabled = createTailscaleProvider({
+    binary: 'tailscale',
+    run: fakeTailscale({
+      'funnel --bg 3080': { code: 0, stdout: 'Available on the internet', stderr: '' },
+      'funnel status': { code: 0, stdout: 'https://laptop.tail1.ts.net (Funnel on)\n|-- / proxy http://127.0.0.1:3080', stderr: '' },
+      'status --json': { code: 0, stdout: RUNNING, stderr: '' },
+    }),
+  })
+  const handle = enabled.launch({ targetUrl: 'http://127.0.0.1:3080', settings: {} })
+  const [url] = await once(handle, 'url')
+  assert.equal(url, 'https://laptop.tail1.ts.net/')
+  assert.equal(handle.stop(), true)
+
+  const refused = createTailscaleProvider({
+    binary: 'tailscale',
+    run: fakeTailscale({
+      'funnel --bg 3080': {
+        code: 1,
+        stdout: '',
+        stderr: 'Funnel is not enabled on your tailnet.\nTo enable, visit: https://login.tailscale.com/f/funnel',
+      },
+    }),
+  })
+  const failing = refused.launch({ targetUrl: 'http://127.0.0.1:3080', settings: {} })
+  const exited = once(failing, 'exit')
+  const [error] = await once(failing, 'error')
+  assert.match(error.message, /not enabled for this tailnet/)
+  await exited
 })
