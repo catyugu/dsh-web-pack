@@ -11,9 +11,10 @@ switchable row per plugin, each with its own icon and its own browser half.
 
 ## Requirements
 
-DeepSeek Harness 0.2.1-rc.4 or newer within the 0.2 line. The package declares
-that range as `engines.dsh`, so the plugin manager refuses an incompatible
-Harness instead of mounting a row against APIs it does not have.
+DeepSeek Harness 0.4.0-rc.2 or newer within the 0.4 line. The 0.2 line is not
+supported. The package declares that range as `engines.dsh`, so the plugin
+manager refuses an incompatible Harness instead of mounting a row against APIs
+it does not have.
 
 ## Install
 

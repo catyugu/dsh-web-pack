@@ -18,11 +18,10 @@ import { dshHome, packFile, readJson, sessionDirectory, writeJson } from './home
 
 /** The values the official engine ships with. */
 export const DEFAULT_SETTINGS = Object.freeze({
-  thresholdRatio: 0.8,
+  thresholdRatio: 0.9,
   retainRatio: 0.16,
-  headroomTokens: 65536,
+  headroomTokens: 32768,
   maxTokens: 65536,
-  compactionRetries: 1,
   maxOverflowRetries: 1,
 })
 
@@ -154,11 +153,6 @@ export function normalizeSettings(value, defaults = DEFAULT_SETTINGS) {
       numberOr(base.maxTokens, DEFAULT_SETTINGS.maxTokens),
       LIMITS.maxTokens,
     )),
-    compactionRetries: Math.trunc(clamp(
-      source.compactionRetries,
-      numberOr(base.compactionRetries, DEFAULT_SETTINGS.compactionRetries),
-      LIMITS.retries,
-    )),
     maxOverflowRetries: Math.trunc(clamp(
       source.maxOverflowRetries,
       numberOr(base.maxOverflowRetries, DEFAULT_SETTINGS.maxOverflowRetries),
@@ -184,7 +178,6 @@ export function validateSettings(value) {
   }
   if (!isIntegerInRange(value.headroomTokens, LIMITS.headroomTokens)) return 'invalid-headroom-tokens'
   if (!isIntegerInRange(value.maxTokens, LIMITS.maxTokens)) return 'invalid-max-tokens'
-  if (!isIntegerInRange(value.compactionRetries, LIMITS.retries)) return 'invalid-compaction-retries'
   if (!isIntegerInRange(value.maxOverflowRetries, LIMITS.retries)) return 'invalid-max-overflow-retries'
   return undefined
 }
@@ -277,7 +270,6 @@ function settingsFrom(config) {
     ...retention,
     headroomTokens: Math.trunc(numberOr(config.headroomTokens, DEFAULT_SETTINGS.headroomTokens)),
     maxTokens: Math.trunc(numberOr(config.maxTokens, DEFAULT_SETTINGS.maxTokens)),
-    compactionRetries: Math.trunc(numberOr(config.compactionRetries, DEFAULT_SETTINGS.compactionRetries)),
     maxOverflowRetries: Math.trunc(numberOr(config.maxOverflowRetries, DEFAULT_SETTINGS.maxOverflowRetries)),
   }
 }
@@ -316,12 +308,12 @@ function withSettings(config, settings, agent) {
   const { retainRatio: _retainRatio, retainTokens: _retainTokens, ...rest } = source
   const own = {
     thresholdRatio: settings.thresholdRatio,
+    retainTail: true,
     ...(settings.retainTokens === undefined
       ? { retainRatio: settings.retainRatio }
       : { retainTokens: settings.retainTokens }),
     headroomTokens: settings.headroomTokens,
     maxTokens: settings.maxTokens,
-    compactionRetries: settings.compactionRetries,
     maxOverflowRetries: settings.maxOverflowRetries,
   }
   const patched = { ...rest, ...own }

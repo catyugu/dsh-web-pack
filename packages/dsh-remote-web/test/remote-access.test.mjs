@@ -289,7 +289,11 @@ test('applying the row mounts its surfaces and follows a live save', async () =>
       register: (route) => { routes.push(route); return () => {} },
       registerUpgrade: (route) => { upgrades.push(route); return () => {} },
     },
-    connection: { authenticatedUrl: () => 'http://127.0.0.1:42137/?token=inner' },
+    emit(_owner, event, _base, entries) {
+      if (event === 'webserver/entry-url') {
+        entries.push({ label: 'dsh web', url: 'http://127.0.0.1:42137/?token=inner', open: true })
+      }
+    },
     effect(callback) {
       const dispose = callback()
       effects.push(dispose)
@@ -316,7 +320,9 @@ test('applying the row mounts its surfaces and follows a live save', async () =>
   for (const path of [PAIR_PATHS.issue, PAIR_PATHS.accept, PAIR_PATHS.acceptPage, PAIR_PATHS.appPage, '/remote']) {
     assert.ok(paths.has(path), `${path} is registered`)
   }
+  assert.ok(routes.every(route => route.auth === 'anonymous'), 'every route performs its own pairing check')
   assert.ok(upgrades.some(route => route.path === '/remote/api/remote.mux'))
+  assert.ok(upgrades.every(route => route.auth === 'anonymous'), 'every upgrade performs its own pairing check')
   assert.equal(typeof provided.get(REMOTE_WEB_UI_PAIRING)?.isPairedDevice, 'function')
 
   const local = { remoteAddress: '127.0.0.1', headers: { host: '127.0.0.1:42137' } }

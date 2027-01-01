@@ -270,13 +270,13 @@ export function makeLandingRoutes(deps: LandingRoutesDeps): WebRoute[] {
   }
 
   const routes: WebRoute[] = [
-    { kind: 'exact', path: PAIR_PATHS.acceptPage, handler: handleAcceptPage },
+    { kind: 'exact', auth: 'anonymous', path: PAIR_PATHS.acceptPage, handler: handleAcceptPage },
   ]
   if (deps.indexDocument !== undefined) {
-    routes.push({ kind: 'exact', path: PAIR_PATHS.appPage, handler: handleAppPage })
+    routes.push({ kind: 'exact', auth: 'anonymous', path: PAIR_PATHS.appPage, handler: handleAppPage })
     // The reopen worker is only meaningful when the app landing it re-serves
     // exists (same condition as /pair-app).
-    routes.push({ kind: 'exact', path: PAIR_PATHS.appServiceWorker, handler: handleAppServiceWorker })
+    routes.push({ kind: 'exact', auth: 'anonymous', path: PAIR_PATHS.appServiceWorker, handler: handleAppServiceWorker })
   }
   return routes
 }

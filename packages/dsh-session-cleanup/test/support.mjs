@@ -164,7 +164,11 @@ export function fakeCtx({
   const detached = []
   const unarchived = []
   const unpinned = []
-  const accounting = workspaces.map((workspace) => ({ path: workspace.path, sessionIds: [...workspace.sessionIds] }))
+  const accounting = workspaces.map((workspace, index) => ({
+    path: workspace.path,
+    sessionIds: [...workspace.sessionIds],
+    environmentId: `environment-${index}`,
+  }))
   const state = { archived: [...archived], pinned: [...pinned] }
   const heldAgents = held.map((agent) => ({
     status: agent.status ?? 'idle',
@@ -184,7 +188,8 @@ export function fakeCtx({
   }
   const registryService = {
     list: () => accounting.map((workspace) => ({
-      path: workspace.path,
+      title: workspace.path,
+      defaultEnvironmentId: workspace.environmentId,
       sessionIds: [...workspace.sessionIds],
       detachSession: async (sessionId) => {
         if (detachFails.includes(workspace.path)) throw new Error(`cannot detach from ${workspace.path}`)
@@ -192,6 +197,13 @@ export function fakeCtx({
         workspace.sessionIds = workspace.sessionIds.filter((id) => id !== sessionId)
       },
     })),
+    environments: {
+      mainDirectory: (environmentId) => {
+        const workspace = accounting.find((entry) => entry.environmentId === environmentId)
+        if (workspace === undefined) throw new Error(`unknown environment: ${environmentId}`)
+        return workspace.path
+      },
+    },
     get archivedSessionIds() {
       return [...state.archived]
     },

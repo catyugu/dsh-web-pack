@@ -75,7 +75,7 @@ try {
     const manifest = JSON.parse(await readFile(join(root, 'packages', directory, 'package.json'), 'utf8'))
     if (!patch.includes(`"${manifest.name}"`)) throw new Error(`${manifest.name} has no row in the patch`)
     const entryPoints = Object.entries(manifest.exports ?? {})
-      .filter(([key]) => key === '.' || key === './invariant' || key === './client')
+      .filter(([key]) => key === '.' || key === './client')
       .flatMap(([key, target]) => (typeof target === 'string' ? [{ key, target }] : []))
     if (entryPoints.length === 0) throw new Error(`${manifest.name} declares no entry points`)
     for (const { key, target } of entryPoints) {

@@ -10,14 +10,10 @@
  * pairing panel, and the phone-side pair/accept + deep-link flow.
  */
 
-import type { IncomingMessage } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-commands'
-// Type-only: pulls the host-side Context merge (ctx.connection, whose
-// authenticatedUrl the /pair-accept redirect consumes).
-import type {} from '@deepseek-ai/dsh-client-connection'
 import { resolveConfig, type ResolvedConfigFields } from './config.ts'
 import { RemoteRuntime } from './runtime/remote-runtime.ts'
 import { mountOnce } from './lifecycle/mount-once.ts'
@@ -41,24 +37,6 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'loader/volatile-update'(paths: readonly (readonly string[])[]): void
-    /**
-     * Waterfall seam on the /api transport fence: the connection plugin fires
-     * this per /api request before bridging to the API proxy on deployments
-     * that carry the pairing/revocation seam; call `next()` to delegate,
-     * return false (without calling it) to veto with 403.
-     *
-     * Cohort note (0.1.2-alpha.2): the official runtime ships NO emitter for
-     * this event, so the listener below never fires there and direct /api
-     * stays under the harness fence + browser auth. It is wired anyway so
-     * cohort lines that do carry the seam get pairing enforcement on direct
-     * /api without a plugin change.
-     */
-    'api/gate'(
-      this: Context,
-      request: IncomingMessage,
-      method: string | undefined,
-      next: () => boolean | Promise<boolean>,
-    ): boolean | Promise<boolean>
   }
 }
 

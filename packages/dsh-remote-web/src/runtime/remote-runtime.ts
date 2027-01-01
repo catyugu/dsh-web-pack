@@ -1,7 +1,7 @@
 /**
  * The running row: one object that owns everything a mounted `dsh-remote-web`
  * holds — the pairing service, the public ingress (tunnel, relay, public base),
- * the HTTP gateway (routes and the api/gate listener), the posture probe, the
+ * the HTTP gateway (routes), the posture probe, the
  * LAN-bind assertion and the presence sweep.
  *
  * The plugin surface (`index.ts`) only resolves config and hands the runtime to
@@ -13,16 +13,13 @@
 import { setInterval as nodeSetInterval, setTimeout as nodeSetTimeout } from 'node:timers'
 import type { IncomingMessage } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-host-webserver'
+import type { WebEntryUrl } from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-commands'
-// Type-only: pulls the host-side Context merge (ctx.connection, whose
-// authenticatedUrl the /pair-accept redirect consumes).
-import type {} from '@deepseek-ai/dsh-client-connection'
 import { PairingService } from '../pairing/pairing.ts'
 import type { ResolvedConfig } from '../config.ts'
 import { pairingConfigOf } from '../config.ts'
-import { isPairedDeviceRequest, makeGateListener } from '../pairing/gate.ts'
+import { isPairedDeviceRequest } from '../pairing/gate.ts'
 import { providePairingAccess } from '../pairing/pairing-access.ts'
 import { isTrustedApiRequest } from '../http/fence.ts'
 import { makeRoutes } from '../http/routes.ts'
@@ -85,8 +82,16 @@ export class RemoteRuntime {
     this.publicBase = new PublicBaseKeeper((base) => { this.service.setPublicBaseUrl(base) })
     this.innerAuth = createInnerAuth(() => {
       if (!Number.isFinite(ctx.webServer.port)) return undefined
+      const base = `http://127.0.0.1:${String(ctx.webServer.port)}/`
       try {
-        return (ctx.connection as { authenticatedUrl?: (base: string) => string }).authenticatedUrl?.(`http://127.0.0.1:${String(ctx.webServer.port)}/`)
+        const entries: WebEntryUrl[] = []
+        ctx.emit(ctx.webServer, 'webserver/entry-url', base, entries)
+        const root = new URL(base)
+        return entries.find((candidate) => {
+          const url = new URL(candidate.url)
+          return url.origin === root.origin && url.pathname === root.pathname
+            && url.searchParams.getAll('token').length === 1 && Boolean(url.searchParams.get('token'))
+        })?.url
       } catch {
         return undefined
       }
@@ -110,9 +115,6 @@ export class RemoteRuntime {
         : []
       this.service.setLanBases(lanBases)
     }
-
-    const gate = makeGateListener(this.service, () => this.resolve().requirePairingForLan, () => this.resolve().enabled)
-    this.ctx.effect(() => this.ctx.on('api/gate', gate), 'dsh-remote-web: api gate')
 
     // The first posture round waits for the connection plugin's /api route: a
     // probe before it mounts would read the SPA fallback and false-positive.
@@ -148,11 +150,10 @@ export class RemoteRuntime {
       const urls = this.service.lanAddresses.map(ip => `http://${ip}:${String(this.ctx.webServer.port)}`).join(' , ')
       console.log(`dsh-remote-web: the paired Web GUI is reachable on LAN at ${urls}`)
     }
-    // Cohort honesty (see the README security model): the pairing gate covers
-    // the plugin's own /remote channel; direct /api from LAN origins is
-    // governed by the harness fence + browser-auth cookie, and this cohort's
-    // api/gate seam has no emitter — so pausing or revoking here cannot
-    // invalidate a browser credential a device has already redeemed.
+    // The pairing gate covers the plugin's own /remote channel; direct /api
+    // from LAN origins is governed by the harness fence + browser-auth cookie,
+    // so pausing or revoking here cannot invalidate a browser credential a
+    // device has already redeemed.
     if (this.ctx.webServer.host === '0.0.0.0') {
       console.warn('dsh-remote-web: LAN-exposed bind — pairing gates the /remote channel; direct /api stays under the harness fence + browser auth (a pause or revoke does not invalidate an already-redeemed browser credential)')
     }

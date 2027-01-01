@@ -29,9 +29,9 @@ const BROWSER_AUTH_COOKIE_PREFIX = 'dsh-auth-'
 
 /**
  * Build the inner-auth handle.
- * @param launchUrl - the launch-token URL for the inner loopback authority
- *   (the connection service's authenticatedUrl of `http://127.0.0.1:<port>/`),
- *   or undefined when the connection service or port is unavailable.
+ * @param launchUrl - the tokenized loopback URL, collected from the
+ *   `webserver/entry-url` event for `http://127.0.0.1:<port>/`, or undefined
+ *   when the token provider or port is unavailable.
  * @param fetchImpl - injectable fetch (tests).
  */
 export function createInnerAuth(

@@ -10,7 +10,7 @@ the rows must not cross.
 | Stage | Command | What it guarantees |
 | --- | --- | --- |
 | setup | `pnpm install` | the toolchain and every dependency come from `package.json` + `pnpm-lock.yaml`; nothing is installed globally |
-| build | `pnpm build` | `client.js` for each row, plus `lib/host.js` / `lib/invariant.js` / `client.js` for `dsh-remote-web` |
+| build | `pnpm build` | `client.js` for each row, plus `lib/host.js` / `client.js` for `dsh-remote-web` |
 | test | `pnpm test` | `node --test` over `packages/*/test/*.test.mjs` |
 | check | `pnpm check` | build, then test; the command a change must pass |
 | run | `dsh plugin --profile <p> add link:<this repo>/packages/<row>` | boots the row inside a real profile |
@@ -18,7 +18,7 @@ the rows must not cross.
 `engines.node` is `>=22.15.0` for the pack; `dsh-remote-web` needs
 `^22.19.0 || >=24.0.0` because its client bundle and state migration are built
 against the modern runtime. `engines.dsh` pins the Harness line
-(`>=0.2.1-rc.4 <0.3.0-0`), so the plugin manager refuses an incompatible
+(`>=0.4.0-rc.2 <0.5.0-0`), so the plugin manager refuses an incompatible
 Harness instead of mounting a row against APIs it does not have.
 
 ## Packaging and release
@@ -95,10 +95,9 @@ Rules that keep it readable:
   `devices.json` and `registry/<profile>.json`. Moving a host off the upstream
   package is an operational step (move those two files before the new row
   starts); the code carries no compatibility shim for the old paths.
-- Public surface: `exports["."]` (plugin), `exports["./client"]` (browser half),
-  and `exports["./invariant"]` (the invariant companion). Everything else is
-  internal. A name that is exported owes a docstring; none of the internal
-  modules are reachable from outside the package.
+- Public surface: `exports["."]` (plugin) and `exports["./client"]` (browser
+  half). Everything else is internal. A name that is exported owes a docstring;
+  none of the internal modules are reachable from outside the package.
 - Every source module is maintained here, inside the package that ships it.
   There is no generated copy, no cross-repository sync step, and no shared
   runtime module between rows: a row that needs a helper implements it in its

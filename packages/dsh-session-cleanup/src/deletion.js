@@ -199,8 +199,8 @@ async function forgetInRegistry(ctx, sessionId) {
       await workspace.detachSession(sessionId)
       forgotten.detached += 1
     } catch (error) {
-      ctx.logger?.warn?.(`better-session: detaching "${sessionId}" from "${workspace.path}" failed: ${String(error)}`)
-      forgotten.failedSteps.push(`${sessionId}: workspace "${workspace.path}"`)
+      ctx.logger?.warn?.(`better-session: detaching "${sessionId}" from "${workspace.title}" failed: ${String(error)}`)
+      forgotten.failedSteps.push(`${sessionId}: workspace "${workspace.title}"`)
     }
   }
   if (registry.archivedSessionIds.includes(sessionId)) {

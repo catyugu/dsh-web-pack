@@ -8595,7 +8595,7 @@ var PairingService = class {
     return true;
   }
   /**
-   * The api/gate path: record activity for a device id and report whether
+   * The paired-device path: record activity for a device id and report whether
    * the request may proceed. Unknown or revoked ids (including any device
    * after revocation or idle expiry) are refused.
    *
@@ -8936,16 +8936,6 @@ function isLoopbackClient(request) {
   if (hostname === void 0 || !isLoopbackHostname(hostname)) return false;
   const socket = request.socket;
   return isLoopbackAddress(socket?.remoteAddress);
-}
-function makeGateListener(service, requirePairingForLan = true, enabled = true) {
-  return (request, _method, next) => {
-    if (isLoopbackClient(request)) return next();
-    const active = typeof enabled === "function" ? enabled() : enabled;
-    if (!active) return false;
-    const require2 = typeof requirePairingForLan === "function" ? requirePairingForLan() : requirePairingForLan;
-    if (!require2) return next();
-    return isPairedDeviceRequest(service, request) ? next() : false;
-  };
 }
 function isPairedDeviceRequest(service, request) {
   const deviceId = readCookie(request.headers.cookie, service.config.cookieName);
@@ -9524,16 +9514,16 @@ function makePairRoutes(deps) {
     writeJson(res, 200, { ok: true, ...deps.lanBindStatus?.() ?? {} });
   };
   const routes = [
-    { kind: "exact", path: PAIR_PATHS.issue, handler: handleIssue },
-    { kind: "exact", path: PAIR_PATHS.accept, handler: handleAccept },
-    { kind: "exact", path: PAIR_PATHS.stop, handler: handleStop },
-    { kind: "exact", path: PAIR_PATHS.revoke, handler: handleRevoke },
-    { kind: "exact", path: PAIR_PATHS.heartbeat, handler: handleHeartbeat },
-    { kind: "exact", path: PAIR_PATHS.status, handler: handleStatus },
-    { kind: "exact", path: PAIR_PATHS.events, handler: handleEvents }
+    { kind: "exact", auth: "anonymous", path: PAIR_PATHS.issue, handler: handleIssue },
+    { kind: "exact", auth: "anonymous", path: PAIR_PATHS.accept, handler: handleAccept },
+    { kind: "exact", auth: "anonymous", path: PAIR_PATHS.stop, handler: handleStop },
+    { kind: "exact", auth: "anonymous", path: PAIR_PATHS.revoke, handler: handleRevoke },
+    { kind: "exact", auth: "anonymous", path: PAIR_PATHS.heartbeat, handler: handleHeartbeat },
+    { kind: "exact", auth: "anonymous", path: PAIR_PATHS.status, handler: handleStatus },
+    { kind: "exact", auth: "anonymous", path: PAIR_PATHS.events, handler: handleEvents }
   ];
   if (deps.lanBindStatus !== void 0) {
-    routes.push({ kind: "exact", path: PAIR_PATHS.lanBind, handler: handleLanBind });
+    routes.push({ kind: "exact", auth: "anonymous", path: PAIR_PATHS.lanBind, handler: handleLanBind });
   }
   return routes;
 }
@@ -9839,11 +9829,11 @@ function makeLandingRoutes(deps) {
     res.end(appServiceWorkerScript());
   };
   const routes = [
-    { kind: "exact", path: PAIR_PATHS.acceptPage, handler: handleAcceptPage }
+    { kind: "exact", auth: "anonymous", path: PAIR_PATHS.acceptPage, handler: handleAcceptPage }
   ];
   if (deps.indexDocument !== void 0) {
-    routes.push({ kind: "exact", path: PAIR_PATHS.appPage, handler: handleAppPage });
-    routes.push({ kind: "exact", path: PAIR_PATHS.appServiceWorker, handler: handleAppServiceWorker });
+    routes.push({ kind: "exact", auth: "anonymous", path: PAIR_PATHS.appPage, handler: handleAppPage });
+    routes.push({ kind: "exact", auth: "anonymous", path: PAIR_PATHS.appServiceWorker, handler: handleAppServiceWorker });
   }
   return routes;
 }
@@ -10066,7 +10056,7 @@ function makeRemoteApiRoutes(deps) {
     }
     proxyLoopbackHttp(req, res, port, `${inner}${url.search}`, deps.auth);
   };
-  return [{ kind: "prefix", path: REMOTE_PREFIX, handler }];
+  return [{ kind: "prefix", path: REMOTE_PREFIX, auth: "anonymous", handler }];
 }
 function upgradeInnerPath(reqUrl, fallbackPath) {
   if (reqUrl === void 0 || reqUrl === "") return fallbackPath;
@@ -10122,6 +10112,7 @@ function makeRemoteApiUpgradeRoutes(deps) {
   };
   return REMOTE_UPGRADE_PATHS.map((path) => ({
     path,
+    auth: "anonymous",
     handler: handlerFor(path.slice(REMOTE_PREFIX.length))
   }));
 }
@@ -11673,8 +11664,15 @@ var RemoteRuntime = class {
     });
     this.innerAuth = createInnerAuth(() => {
       if (!Number.isFinite(ctx.webServer.port)) return void 0;
+      const base = `http://127.0.0.1:${String(ctx.webServer.port)}/`;
       try {
-        return ctx.connection.authenticatedUrl?.(`http://127.0.0.1:${String(ctx.webServer.port)}/`);
+        const entries = [];
+        ctx.emit(ctx.webServer, "webserver/entry-url", base, entries);
+        const root = new URL(base);
+        return entries.find((candidate) => {
+          const url = new URL(candidate.url);
+          return url.origin === root.origin && url.pathname === root.pathname && url.searchParams.getAll("token").length === 1 && Boolean(url.searchParams.get("token"));
+        })?.url;
       } catch {
         return void 0;
       }
@@ -11690,8 +11688,6 @@ var RemoteRuntime = class {
       const lanBases = this.ctx.webServer.host === "0.0.0.0" ? lanIPv4Addresses().map((address) => ({ address, base: `http://${address}:${String(this.ctx.webServer.port)}` })) : [];
       this.service.setLanBases(lanBases);
     }
-    const gate = makeGateListener(this.service, () => this.resolve().requirePairingForLan, () => this.resolve().enabled);
-    this.ctx.effect(() => this.ctx.on("api/gate", gate), "dsh-remote-web: api gate");
     const initialPostureTimer = nodeSetTimeout(() => {
       this.runPostureProbe();
     }, 5e3);

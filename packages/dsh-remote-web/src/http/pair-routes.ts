@@ -372,16 +372,16 @@ export function makePairRoutes(deps: PairRoutesDeps): WebRoute[] {
   }
 
   const routes: WebRoute[] = [
-    { kind: 'exact', path: PAIR_PATHS.issue, handler: handleIssue },
-    { kind: 'exact', path: PAIR_PATHS.accept, handler: handleAccept },
-    { kind: 'exact', path: PAIR_PATHS.stop, handler: handleStop },
-    { kind: 'exact', path: PAIR_PATHS.revoke, handler: handleRevoke },
-    { kind: 'exact', path: PAIR_PATHS.heartbeat, handler: handleHeartbeat },
-    { kind: 'exact', path: PAIR_PATHS.status, handler: handleStatus },
-    { kind: 'exact', path: PAIR_PATHS.events, handler: handleEvents },
+    { kind: 'exact', auth: 'anonymous', path: PAIR_PATHS.issue, handler: handleIssue },
+    { kind: 'exact', auth: 'anonymous', path: PAIR_PATHS.accept, handler: handleAccept },
+    { kind: 'exact', auth: 'anonymous', path: PAIR_PATHS.stop, handler: handleStop },
+    { kind: 'exact', auth: 'anonymous', path: PAIR_PATHS.revoke, handler: handleRevoke },
+    { kind: 'exact', auth: 'anonymous', path: PAIR_PATHS.heartbeat, handler: handleHeartbeat },
+    { kind: 'exact', auth: 'anonymous', path: PAIR_PATHS.status, handler: handleStatus },
+    { kind: 'exact', auth: 'anonymous', path: PAIR_PATHS.events, handler: handleEvents },
   ]
   if (deps.lanBindStatus !== undefined) {
-    routes.push({ kind: 'exact', path: PAIR_PATHS.lanBind, handler: handleLanBind })
+    routes.push({ kind: 'exact', auth: 'anonymous', path: PAIR_PATHS.lanBind, handler: handleLanBind })
   }
   return routes
 }

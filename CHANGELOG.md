@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.0.0
+
+The pack targets DeepSeek Harness 0.4. The 0.2 line is no longer supported.
+
+### Changed
+
+- `engines.dsh` is `>=0.4.0-rc.2 <0.5.0-0` on the pack and all three rows.
+- `dsh-session-cleanup` reads each workspace's directory from its environment
+  (`defaultEnvironmentId`) instead of the removed `Workspace.path`.
+- `dsh-better-session`'s compaction panel selects the 0.4 retained-tail form
+  (`retainTail: true`) and follows the 0.4 defaults.
+- `dsh-remote-web` obtains the inner loopback login URL from the
+  `webserver/entry-url` event and declares React 19 peers.
+- `dsh-remote-web`'s routes declare anonymous transport admission and perform
+  their own pairing/cookie checks, matching the 0.4 Web server's
+  default-required route authentication.
+
+### Removed
+
+- The `compactionRetries` control, which the 0.4 compaction engine no longer
+  accepts.
+- The `api/gate` pairing listener, which the 0.4 connection plugin no longer
+  emits.
+- The `./invariant` companion, whose runtime registry the Harness no longer
+  publishes.
+
 ## 0.6.0
 
 Public access gained a second backend: Tailscale Funnel. Every backend now

@@ -104,7 +104,7 @@ deployments that inject the public hostname at boot.
 
 ```sh
 pnpm install
-pnpm build:remote-web   # lib/host.js, lib/invariant.js, client.js
+pnpm build:remote-web   # lib/host.js, client.js
 ```
 
 The sources are this repository's own; they no longer track an upstream tree.

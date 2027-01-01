@@ -243,7 +243,7 @@ async function takeInventory(ctx) {
   }
   const sessions = await scanSessions(dshHome())
   const workspaces = [...registry.list()].map((workspace) => ({
-    path: workspace.path,
+    path: registry.environments.mainDirectory(workspace.defaultEnvironmentId),
     sessionIds: [...workspace.sessionIds],
   }))
   const lineage = await readLineage(ctx, sessions)

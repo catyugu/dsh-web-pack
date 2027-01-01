@@ -194,7 +194,6 @@ function compactionPayload(payload) {
     retainTokens: payload?.retainTokens,
     headroomTokens: payload?.headroomTokens,
     maxTokens: payload?.maxTokens,
-    compactionRetries: payload?.compactionRetries,
     maxOverflowRetries: payload?.maxOverflowRetries,
   }
 }

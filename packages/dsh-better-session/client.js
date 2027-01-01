@@ -76,8 +76,6 @@ window.__ModuleLoader__.load({
     'compaction.headroomTokensHint': '判断压力时为输出和缓存预留的 token；越大越早开始压缩。',
     'compaction.maxTokens': '摘要最大 token',
     'compaction.maxTokensHint': '生成摘要时允许的最大输出 token 数。',
-    'compaction.compactionRetries': '压缩重试次数',
-    'compaction.compactionRetriesHint': '压缩之后仍然超出阈值时再试几次。',
     'compaction.maxOverflowRetries': '溢出重试次数',
     'compaction.maxOverflowRetriesHint': '上下文溢出后的恢复重试次数，0 表示不重试。',
     'compaction.save': '保存',
@@ -146,8 +144,6 @@ window.__ModuleLoader__.load({
     'compaction.headroomTokensHint': 'Tokens reserved for output and cache when pressure is priced; larger compacts earlier.',
     'compaction.maxTokens': 'Summary token cap',
     'compaction.maxTokensHint': 'The largest summary the compaction may produce.',
-    'compaction.compactionRetries': 'Compaction retries',
-    'compaction.compactionRetriesHint': 'How many times compaction runs again while the context stays over the threshold.',
     'compaction.maxOverflowRetries': 'Overflow retries',
     'compaction.maxOverflowRetriesHint': 'How many times a context overflow is recovered from; 0 disables the recovery.',
     'compaction.save': 'Save',
@@ -903,8 +899,8 @@ font-family: inherit; font-size: 14px; line-height: 22px;
 
   /**
    * The fields one save carries: the pressure threshold, one of the two
-   * retained-context forms, the headroom and summary budgets, and the retry
-   * counts.
+   * retained-context forms, the headroom and summary budgets, and the overflow
+   * retry count.
    * @param settings - the settings as the fields hold them, strings included.
    * @param mode - the retained-context form the panel shows.
    * @returns the body of a save.
@@ -918,7 +914,6 @@ font-family: inherit; font-size: 14px; line-height: 22px;
       ...retention,
       headroomTokens: Math.trunc(Number(settings.headroomTokens)),
       maxTokens: Math.trunc(Number(settings.maxTokens)),
-      compactionRetries: Math.trunc(Number(settings.compactionRetries)),
       maxOverflowRetries: Math.trunc(Number(settings.maxOverflowRetries)),
     }
   }
@@ -949,7 +944,7 @@ font-family: inherit; font-size: 14px; line-height: 22px;
    * @returns the engine's value for that form, or its headroom as the token seed.
    */
   function retentionStart(entry, mode) {
-    if (mode === 'tokens') return entry.defaults.retainTokens ?? entry.settings.headroomTokens ?? 65536
+    if (mode === 'tokens') return entry.defaults.retainTokens ?? entry.settings.headroomTokens ?? 32768
     return entry.defaults.retainRatio ?? 0.16
   }
 
@@ -980,7 +975,6 @@ font-family: inherit; font-size: 14px; line-height: 22px;
   const COMPACTION_FIELDS = Object.freeze([
     { key: 'headroomTokens', label: 'compaction.headroomTokens', hint: 'compaction.headroomTokensHint', min: 0, max: 1048576, step: 256 },
     { key: 'maxTokens', label: 'compaction.maxTokens', hint: 'compaction.maxTokensHint', min: 256, max: 1048576, step: 256 },
-    { key: 'compactionRetries', label: 'compaction.compactionRetries', hint: 'compaction.compactionRetriesHint', min: 0, max: 10, step: 1 },
     { key: 'maxOverflowRetries', label: 'compaction.maxOverflowRetries', hint: 'compaction.maxOverflowRetriesHint', min: 0, max: 10, step: 1 },
   ])
 

@@ -33,7 +33,6 @@ const stored = await writeSessionSettings(home, sessionId, {
   thresholdRatio: 0.5,
   retainRatio: 0.12,
   maxTokens: 4096,
-  compactionRetries: 2,
   maxOverflowRetries: 0,
 })
 assert.deepEqual(stored, {
@@ -41,7 +40,6 @@ assert.deepEqual(stored, {
   retainRatio: 0.12,
   headroomTokens: DEFAULT_SETTINGS.headroomTokens,
   maxTokens: 4096,
-  compactionRetries: 2,
   maxOverflowRetries: 0,
 })
 assert.deepEqual(JSON.parse(await readFile(join(sessionDirectory, 'better-session.json'), 'utf8')), stored)
@@ -53,7 +51,6 @@ const tokenStored = await writeSessionSettings(home, sessionId, {
   retainTokens: 8192,
   headroomTokens: 2048,
   maxTokens: 4096,
-  compactionRetries: 1,
   maxOverflowRetries: 1,
 })
 assert.equal(tokenStored.retainTokens, 8192)
@@ -67,7 +64,6 @@ await writeFile(join(sessionDirectory, 'better-session.json'), JSON.stringify({
   thresholdRatio: 0.5,
   retainRatio: 0.1,
   maxTokens: 4096,
-  compactionRetries: 1,
   maxOverflowRetries: 1,
 }))
 assert.equal((await readSessionSettings(home, sessionId)).headroomTokens, DEFAULT_SETTINGS.headroomTokens)
@@ -86,7 +82,6 @@ const valid = {
   retainRatio: 0.1,
   headroomTokens: 65536,
   maxTokens: 4096,
-  compactionRetries: 1,
   maxOverflowRetries: 1,
 }
 assert.equal(validateSettings(valid), undefined)
@@ -100,7 +95,6 @@ assert.equal(validateSettings({ ...valid, retainTokens: 16, retainRatio: undefin
 assert.equal(validateSettings({ ...valid, headroomTokens: -1 }), 'invalid-headroom-tokens')
 assert.equal(validateSettings({ ...valid, headroomTokens: 1.5 }), 'invalid-headroom-tokens')
 assert.equal(validateSettings({ ...valid, maxTokens: 16 }), 'invalid-max-tokens')
-assert.equal(validateSettings({ ...valid, compactionRetries: 99 }), 'invalid-compaction-retries')
 assert.equal(validateSettings({ ...valid, maxOverflowRetries: 99 }), 'invalid-max-overflow-retries')
 assert.equal(validateSettings(null), 'bad-request')
 
@@ -111,7 +105,6 @@ assert.deepEqual(normalizeSettings({ thresholdRatio: 0.3, retainRatio: 0.3 }), {
   retainRatio: 0.29,
   headroomTokens: DEFAULT_SETTINGS.headroomTokens,
   maxTokens: DEFAULT_SETTINGS.maxTokens,
-  compactionRetries: DEFAULT_SETTINGS.compactionRetries,
   maxOverflowRetries: DEFAULT_SETTINGS.maxOverflowRetries,
 })
 assert.equal(normalizeSettings({ thresholdRatio: 5 }).thresholdRatio, 0.9)
@@ -134,7 +127,6 @@ const engineConfig = Object.freeze({
   retainRatio: 0.16,
   headroomTokens: 65536,
   maxTokens: 65536,
-  compactionRetries: 1,
   maxOverflowRetries: 1,
   modelPolicies: Object.freeze([
     { provider: 'p', model: 'm', thresholdRatio: 0.7 },
@@ -154,7 +146,6 @@ controller.apply(agent, {
   retainTokens: 8192,
   headroomTokens: 4096,
   maxTokens: 2048,
-  compactionRetries: 2,
   maxOverflowRetries: 0,
 })
 assert.equal(engine.config.thresholdRatio, 0.5)
@@ -162,7 +153,10 @@ assert.equal(engine.config.retainTokens, 8192)
 assert.equal(engine.config.retainRatio, undefined)
 assert.equal(engine.config.headroomTokens, 4096)
 assert.equal(engine.config.maxTokens, 2048)
+assert.equal(engine.config.retainTail, true)
+assert.equal(engine.config.compactionRetries, undefined)
 assert.equal(engine.config.modelPolicies[0].thresholdRatio, 0.5)
+assert.equal(engine.config.modelPolicies[0].retainTail, true)
 assert.equal(engine.config.modelPolicies[0].retainTokens, 8192)
 assert.equal(engine.config.modelPolicies[0].retainRatio, undefined)
 assert.equal(engine.config.modelPolicies[0].modelPolicies, undefined)
@@ -174,7 +168,6 @@ assert.deepEqual(controller.defaultsFor(agent), {
   retainRatio: 0.16,
   headroomTokens: 65536,
   maxTokens: 65536,
-  compactionRetries: 1,
   maxOverflowRetries: 1,
 })
 controller.restore(agent)
@@ -187,7 +180,6 @@ const scopedConfig = Object.freeze({
   retainRatio: 0.1,
   headroomTokens: 1024,
   maxTokens: 1024,
-  compactionRetries: 0,
   maxOverflowRetries: 0,
 })
 const scoped = { config: scopedConfig }
@@ -209,7 +201,6 @@ const rawConfig = Object.freeze({
   retainRatio: 0.16,
   headroomTokens: 65536,
   maxTokens: 65536,
-  compactionRetries: 1,
   maxOverflowRetries: 1,
 })
 const rawEngine = { config: rawConfig }
@@ -223,7 +214,6 @@ proxyController.apply(agent, {
   retainTokens: 4096,
   headroomTokens: 1024,
   maxTokens: 2048,
-  compactionRetries: 0,
   maxOverflowRetries: 0,
 })
 assert.equal(rawEngine.config.retainTokens, 4096)

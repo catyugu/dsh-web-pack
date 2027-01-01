@@ -59,8 +59,8 @@ try {
   const settings = await request(host.routes, ROUTES.compaction, { query: '?sessionId=session-turn' })
   assert.equal(settings.status, 200, JSON.stringify(settings.body))
   assert.equal(settings.body.overridden, false)
-  assert.equal(settings.body.settings.thresholdRatio, 0.8)
-  assert.equal(settings.body.settings.headroomTokens, 65536)
+  assert.equal(settings.body.settings.thresholdRatio, 0.9)
+  assert.equal(settings.body.settings.headroomTokens, 32768)
   assert.deepEqual(settings.body.defaults, settings.body.settings, 'an unpatched engine has no other defaults')
 
   // The global base is the second place a session can inherit from.
@@ -69,7 +69,6 @@ try {
     retainRatio: 0.2,
     headroomTokens: 65536,
     maxTokens: 4096,
-    compactionRetries: 1,
     maxOverflowRetries: 1,
   })
   assert.equal(global.status, 200, JSON.stringify(global.body))
@@ -88,7 +87,6 @@ try {
       retainTokens: 8192,
       headroomTokens: 65536,
       maxTokens: 4096,
-      compactionRetries: 1,
       maxOverflowRetries: 1,
     },
   })
@@ -104,7 +102,6 @@ try {
       retainRatio: 0.2,
       headroomTokens: 65536,
       maxTokens: 4096,
-      compactionRetries: 1,
       maxOverflowRetries: 1,
     },
   })

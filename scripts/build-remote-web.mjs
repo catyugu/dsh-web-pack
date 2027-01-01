@@ -8,8 +8,8 @@
  *
  * Two artifacts come out of `src`:
  *
- * - `lib/host.js` and `lib/invariant.js` — ESM, every package the Harness
- *   runtime already provides left external.
+ * - `lib/host.js` — ESM, every package the Harness runtime already provides
+ *   left external.
  * - `client.js` — one CJS body wrapped in the shell's module-loader call, with
  *   React and the shell's client packages left external.
  *
@@ -133,7 +133,6 @@ await mkdir(join(packageDirectory, 'lib'), { recursive: true })
 await build({
   entryPoints: [
     { in: join(source, 'index.ts'), out: 'host' },
-    { in: join(source, 'invariant.ts'), out: 'invariant' },
   ],
   outdir: join(packageDirectory, 'lib'),
   bundle: true,
@@ -182,4 +181,4 @@ ${body}
 })
 `)
 
-console.log(`built ${manifest.name}: lib/host.js, lib/invariant.js, client.js`)
+console.log(`built ${manifest.name}: lib/host.js, client.js`)

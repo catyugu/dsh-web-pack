@@ -196,7 +196,7 @@ export function makeRemoteApiRoutes(deps: RemoteApiDeps): WebRoute[] {
     proxyLoopbackHttp(req, res, port, `${inner}${url.search}`, deps.auth)
   }
 
-  return [{ kind: 'prefix', path: REMOTE_PREFIX, handler }]
+  return [{ kind: 'prefix', path: REMOTE_PREFIX, auth: 'anonymous', handler }]
 }
 
 /**
@@ -289,6 +289,7 @@ export function makeRemoteApiUpgradeRoutes(deps: RemoteApiDeps): WebUpgradeRoute
 
   return REMOTE_UPGRADE_PATHS.map((path) => ({
     path,
+    auth: 'anonymous',
     handler: handlerFor(path.slice(REMOTE_PREFIX.length)),
   }))
 }
