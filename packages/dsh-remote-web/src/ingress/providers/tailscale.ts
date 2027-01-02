@@ -145,6 +145,19 @@ function portOf(targetUrl: string): string {
 }
 
 /**
+ * The target argument for `tailscale funnel --bg`: the port form reaches
+ * loopback only, so a server bound to a concrete LAN address needs the full
+ * local URL.
+ */
+function funnelTargetOf(targetUrl: string): string | undefined {
+  const port = portOf(targetUrl)
+  if (port === '') return undefined
+  const hostname = new URL(targetUrl).hostname
+  const loopback = hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]' || hostname === '::1'
+  return loopback ? port : targetUrl
+}
+
+/**
  * Build the provider over a set of seams.
  * @param seams - binary/runner overrides, used by tests.
  * @returns the provider the registry ships.
@@ -183,6 +196,7 @@ export function createTailscaleProvider(seams: TailscaleSeams = {}): IngressProv
     launch(spec) {
       const handle = new EventEmitter() as unknown as IngressHandle & { emit(event: string, ...args: any[]): boolean }
       const port = portOf(spec.targetUrl)
+      const funnelTarget = funnelTargetOf(spec.targetUrl)
       let stopped = false
       const fail = (message: string): void => {
         log(message)
@@ -191,11 +205,11 @@ export function createTailscaleProvider(seams: TailscaleSeams = {}): IngressProv
         handle.emit('exit', 1, null)
       }
       void (async () => {
-        if (port === '') {
+        if (port === '' || funnelTarget === undefined) {
           fail(`the local origin ${spec.targetUrl} names no port`)
           return
         }
-        const enabled = await run(binary(), ['funnel', '--bg', port]).catch((error: unknown) => {
+        const enabled = await run(binary(), ['funnel', '--bg', funnelTarget]).catch((error: unknown) => {
           fail(error instanceof Error ? error.message : String(error))
           return undefined
         })
@@ -213,7 +227,8 @@ export function createTailscaleProvider(seams: TailscaleSeams = {}): IngressProv
         })
         if (verification === undefined || stopped) return
         const host = dnsNameOf(status?.stdout ?? '')
-        const serving = verification.code === 0 && verification.stdout.includes(`127.0.0.1:${port}`)
+        const targetAuthority = funnelTarget === port ? `127.0.0.1:${port}` : `${new URL(funnelTarget).hostname}:${port}`
+        const serving = verification.code === 0 && verification.stdout.includes(targetAuthority)
         if (host === undefined || !serving) {
           fail('tailscale funnel did not confirm the mapping to this server')
           return

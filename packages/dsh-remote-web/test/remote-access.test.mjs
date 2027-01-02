@@ -12,10 +12,11 @@ import { test } from 'node:test'
 import { PairingService } from '../src/pairing/pairing.ts'
 import { PAIR_PATHS } from '../src/http/paths.ts'
 import { makeRoutes } from '../src/http/routes.ts'
-import { makeRemoteApiRoutes } from '../src/http/remote-api.ts'
+import { innerPathOf, makeRemoteApiRoutes } from '../src/http/remote-api.ts'
 import { apply, inject, name } from '../lib/host.js'
 import { REMOTE_WEB_UI_PAIRING } from '../src/pairing/pairing-access.ts'
 import { callRoute, RouteResponse, routeRequest } from './support.mjs'
+import { lanIPv4Addresses } from '../src/ingress/lan.ts'
 
 const NOW = 1_700_000_000_000
 
@@ -102,6 +103,25 @@ test('the QR is minted for the desktop only, and names a reachable base', async 
   assert.match(choosable.json.url, /^http:\/\/192\.168\.1\.5:3080\/pair-accept\?pair=/)
   const missing = await call(routesOf(makeService({ reachable: false })), PAIR_PATHS.issue, { ...desktop, method: 'POST', body: {} })
   assert.equal(missing.statusCode, 409)
+})
+
+test('a desktop on the machine LAN address can still mint the QR', async () => {
+  const address = lanIPv4Addresses()[0]
+  if (address === undefined) return
+  const service = makeService()
+  const routes = routesOf(service)
+  const localLan = { remoteAddress: address, headers: { host: `${address}:3080` } }
+  const issued = await call(routes, PAIR_PATHS.issue, { ...localLan, method: 'POST', body: {} })
+  assert.equal(issued.statusCode, 200)
+  assert.match(issued.json.url, /^https:\/\/phone\.example\/pair-accept\?pair=/)
+  assert.equal((await call(routes, PAIR_PATHS.issue, { ...lan, method: 'POST', body: {} })).statusCode, 403)
+})
+
+test('the remote channel preserves the plugins route trailing slash', () => {
+  assert.equal(innerPathOf('/remote/plugins/'), '/plugins/')
+  assert.equal(innerPathOf('/remote/plugins//x'), undefined)
+  assert.equal(innerPathOf('/remote/assets/index.js'), '/assets/index.js')
+  assert.equal(innerPathOf('/remote/api/session.list'), '/api/session.list')
 })
 
 test('accept sets the device cookie on its transport, within a per-source budget', async () => {
@@ -232,6 +252,7 @@ test('the gated channel refuses the unpaired and re-issues the paired to loopbac
   const [route] = makeRemoteApiRoutes({
     service,
     port: innerPort,
+    host: '127.0.0.1',
     enabled: () => enabled,
     auth: { ready: async () => 'dsh-auth-test=1', invalidate() {} },
   })
@@ -282,9 +303,9 @@ test('applying the row mounts its surfaces and follows a live save', async () =>
   const provided = new Map()
   const listeners = new Map()
   const ctx = {
-    // An all-interfaces bind is what makes a QR mintable at all.
+    // A concrete LAN bind is what makes a QR mintable at all.
     webServer: {
-      host: '0.0.0.0',
+      host: '192.168.1.5',
       port: 42137,
       register: (route) => { routes.push(route); return () => {} },
       registerUpgrade: (route) => { upgrades.push(route); return () => {} },
@@ -324,6 +345,13 @@ test('applying the row mounts its surfaces and follows a live save', async () =>
   assert.ok(upgrades.some(route => route.path === '/remote/api/remote.mux'))
   assert.ok(upgrades.every(route => route.auth === 'anonymous'), 'every upgrade performs its own pairing check')
   assert.equal(typeof provided.get(REMOTE_WEB_UI_PAIRING)?.isPairedDevice, 'function')
+
+  const authorize = listeners.get('webserver/authorize')?.[0]
+  assert.ok(authorize, 'the pack registers its own authorize admission')
+  assert.equal(authorize({ url: new URL('https://public.example/pair-accept') }, 'anonymous')?.kind, 'allow')
+  assert.equal(authorize({ url: new URL('https://public.example/remote/api/session.list') }, 'anonymous')?.kind, 'allow')
+  assert.equal(authorize({ url: new URL('https://public.example/api/session.list') }, 'anonymous'), undefined)
+  assert.equal(authorize({ url: new URL('https://public.example/pair-accept') }, 'required'), undefined)
 
   const local = { remoteAddress: '127.0.0.1', headers: { host: '127.0.0.1:42137' } }
   const before = await call(routes, PAIR_PATHS.status, { ...local })

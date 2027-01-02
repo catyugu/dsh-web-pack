@@ -55,10 +55,21 @@ export function appShellCaptureScript(deviceId: string): string {
  */
 export function patchAppShell(html: string, deviceId: string): string {
   const script = appShellCaptureScript(deviceId)
-  const head = /<head[^>]*>/i.exec(html)
-  if (head === null) return script + html
+  // 0.4's shell loads its client plugins from relative `plugins/??…` URLs and
+  // its app bundles from `./assets/…`. On the public origin those paths miss
+  // the gated /remote channel and the connection Host fence answers 403, so
+  // the paired page would boot to a blank body. Point every shell asset at the
+  // channel the device cookie already unlocks.
+  const rewritten = html
+    .replaceAll('href="plugins/', 'href="remote/plugins/')
+    .replaceAll('src="plugins/', 'src="remote/plugins/')
+    .replaceAll('"url":"plugins/', '"url":"remote/plugins/')
+    .replaceAll('href="./assets/', 'href="remote/assets/')
+    .replaceAll('src="./assets/', 'src="remote/assets/')
+  const head = /<head[^>]*>/i.exec(rewritten)
+  if (head === null) return script + rewritten
   const end = head.index + head[0].length
-  return html.slice(0, end) + script + html.slice(end)
+  return rewritten.slice(0, end) + script + rewritten.slice(end)
 }
 
 /**

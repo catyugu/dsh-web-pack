@@ -22,11 +22,13 @@ import { pairingConfigOf } from '../config.ts'
 import { isPairedDeviceRequest } from '../pairing/gate.ts'
 import { providePairingAccess } from '../pairing/pairing-access.ts'
 import { isTrustedApiRequest } from '../http/fence.ts'
+import { PAIR_PATHS } from '../http/paths.ts'
 import { makeRoutes } from '../http/routes.ts'
 import { makeRemoteApiRoutes, makeRemoteApiUpgradeRoutes } from '../http/remote-api.ts'
+import { REMOTE_PREFIX } from '../http/remote-methods.ts'
 import { startRemotePresencePet, type PresencePetSeam } from '../pairing/remote-presence-pet.ts'
 import { claimPostureKey, postureTargets, probePosture, releasePostureKey } from '../ingress/posture.ts'
-import { lanIPv4Addresses } from '../ingress/lan.ts'
+import { lanBindHost } from '../ingress/lan.ts'
 import { ensureFirewallRule, firewallSummary, removeFirewallRule } from '../ingress/firewall.ts'
 import { lanBindState, writeLanBind } from '../ingress/lan-bind.ts'
 import { planOf, PLAN_PROBLEMS, providerOf, type IngressPlan } from '../ingress/providers/index.ts'
@@ -45,6 +47,24 @@ const SWEEP_INTERVAL_MS = 10_000
 
 /** How long the official shell is reused before the landing refetches it. */
 const APP_SHELL_TTL_MS = 30_000
+
+/** Bind hosts that keep the listener loopback-only. */
+const LOOPBACK_BIND_HOSTS = new Set(['127.0.0.1', '::1', 'localhost', '0:0:0:0:0:0:0:1'])
+
+/** Exact paths the pack serves anonymously and gates inside its own handlers. */
+const PACK_EXACT_PATHS = new Set<string>(Object.values(PAIR_PATHS))
+
+function isPackRoutePath(pathname: string): boolean {
+  return PACK_EXACT_PATHS.has(pathname) || pathname === REMOTE_PREFIX || pathname.startsWith(`${REMOTE_PREFIX}/`)
+}
+
+function isLanBindHost(host: string | undefined): boolean {
+  return host !== undefined && host !== '' && !LOOPBACK_BIND_HOSTS.has(host)
+}
+
+function hostForUrl(host: string): string {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+}
 
 /** The running row. */
 export class RemoteRuntime {
@@ -82,7 +102,7 @@ export class RemoteRuntime {
     this.publicBase = new PublicBaseKeeper((base) => { this.service.setPublicBaseUrl(base) })
     this.innerAuth = createInnerAuth(() => {
       if (!Number.isFinite(ctx.webServer.port)) return undefined
-      const base = `http://127.0.0.1:${String(ctx.webServer.port)}/`
+      const base = `http://${hostForUrl(ctx.webServer.host)}:${String(ctx.webServer.port)}/`
       try {
         const entries: WebEntryUrl[] = []
         ctx.emit(ctx.webServer, 'webserver/entry-url', base, entries)
@@ -107,14 +127,24 @@ export class RemoteRuntime {
     // facts have not settled yet (host unset, port undefined); deriving LAN
     // bases from that would advertise :undefined links or clear a working set,
     // so the bases only update when both facts are readable.
-    const bindKnown = (this.ctx.webServer.host === '0.0.0.0' || this.ctx.webServer.host === '127.0.0.1')
-      && Number.isFinite(this.ctx.webServer.port)
+    const host = this.ctx.webServer.host
+    const port = this.ctx.webServer.port
+    const bindKnown = typeof host === 'string' && host !== '' && Number.isFinite(port)
     if (bindKnown) {
-      const lanBases = this.ctx.webServer.host === '0.0.0.0'
-        ? lanIPv4Addresses().map(address => ({ address, base: `http://${address}:${String(this.ctx.webServer.port)}` }))
+      const lanBases = isLanBindHost(host)
+        ? [{ address: host, base: `http://${hostForUrl(host)}:${String(port)}` }]
         : []
       this.service.setLanBases(lanBases)
     }
+
+    // 0.4's connection plugin applies its Host fence before route handlers,
+    // including anonymous routes. The pack enforces its own host and pairing
+    // gates in the handlers below, so admit only the pack's own anonymous
+    // routes here and leave every other route to the harness fence.
+    this.ctx.effect(() => this.ctx.on('webserver/authorize', (request, policy) => {
+      if (policy !== 'anonymous' || !isPackRoutePath(request.url.pathname)) return undefined
+      return { kind: 'allow' as const }
+    }, { prepend: true }), 'dsh-remote-web: authorize pack routes')
 
     // The first posture round waits for the connection plugin's /api route: a
     // probe before it mounts would read the SPA fallback and false-positive.
@@ -154,8 +184,8 @@ export class RemoteRuntime {
     // from LAN origins is governed by the harness fence + browser-auth cookie,
     // so pausing or revoking here cannot invalidate a browser credential a
     // device has already redeemed.
-    if (this.ctx.webServer.host === '0.0.0.0') {
-      console.warn('dsh-remote-web: LAN-exposed bind — pairing gates the /remote channel; direct /api stays under the harness fence + browser auth (a pause or revoke does not invalidate an already-redeemed browser credential)')
+    if (isLanBindHost(host)) {
+      console.warn(`dsh-remote-web: LAN-exposed bind (${host}) — pairing gates the /remote channel; direct /api stays under the harness fence + browser auth (a pause or revoke does not invalidate an already-redeemed browser credential)`)
     }
 
     this.ctx.effect(() => () => { this.lanBindWorkPending = false }, 'dsh-remote-web: lan-bind work')
@@ -205,7 +235,7 @@ export class RemoteRuntime {
     // base at all, so the QR falls back to the LAN addresses. The master switch
     // wins over the tunnel setting: a disabled row runs nothing, which is why
     // the "off" arm below is the only ingress teardown there is.
-    const plan: IngressPlan = value.enabled ? planOf(value, this.ctx.webServer.port) : { mode: 'off' }
+    const plan: IngressPlan = value.enabled ? planOf(value, this.ctx.webServer.port, this.ctx.webServer.host) : { mode: 'off' }
     this.tunnelMode = plan.mode
     this.publicBase.setMode(plan.mode)
     if (plan.mode === 'off') {
@@ -282,6 +312,7 @@ export class RemoteRuntime {
         ...makeRemoteApiRoutes({
           service: this.service,
           port: this.ctx.webServer.port,
+          host: this.ctx.webServer.host,
           enabled: () => this.resolve().enabled,
           auth: this.innerAuth,
         }),
@@ -289,6 +320,7 @@ export class RemoteRuntime {
       const upgrades = makeRemoteApiUpgradeRoutes({
         service: this.service,
         port: this.ctx.webServer.port,
+        host: this.ctx.webServer.host,
         enabled: () => this.resolve().enabled,
         auth: this.innerAuth,
       })
@@ -333,21 +365,22 @@ export class RemoteRuntime {
       // An unsafe profile value must not take the whole status endpoint down.
       state = { blockPresent: false }
     }
-    const lanOn = state.host === '0.0.0.0'
+    const lanOn = isLanBindHost(state.host)
     const port = Number.isFinite(this.ctx.webServer.port) ? this.ctx.webServer.port : this.lastKnownPort
     if (Number.isFinite(this.ctx.webServer.port)) this.lastKnownPort = this.ctx.webServer.port
     const startup = this.ctx.get('webStartup') as StartupFacts | undefined
+    const liveHost = this.ctx.webServer.host
     const desiredHost = resolvedNow.lanBind === undefined
       ? undefined
-      : desiredBindHost(resolvedNow.lanBind === true, startup?.host)
+      : desiredBindHost(resolvedNow.lanBind === true, startup?.host, lanBindHost())
     return {
       profile: resolvedNow.profile,
       setting: resolvedNow.lanBind ?? null,
       blockHost: state.host ?? null,
       bindHost: this.ctx.webServer.host,
       port,
-      lanUrls: this.ctx.webServer.host === '0.0.0.0' && port !== undefined
-        ? lanIPv4Addresses().map(address => `http://${address}:${String(port)}`)
+      lanUrls: port !== undefined && isLanBindHost(liveHost)
+        ? [`http://${hostForUrl(liveHost)}:${String(port)}`]
         : [],
       firewall: port !== undefined ? firewallSummary(port, lanOn) : { ok: true, managed: false },
       platform: process.platform,
@@ -393,7 +426,7 @@ export class RemoteRuntime {
     if (this.appShellCache !== undefined && Date.now() - this.appShellCache.at < APP_SHELL_TTL_MS) return this.appShellCache.html
     const cookie = await this.innerAuth.ready()
     try {
-      const response = await fetch(`http://127.0.0.1:${String(this.ctx.webServer.port)}/`, withIdentityEncoding({
+      const response = await fetch(`http://${hostForUrl(this.ctx.webServer.host)}:${String(this.ctx.webServer.port)}/`, withIdentityEncoding({
         headers: cookie !== undefined ? { cookie } : undefined,
       }))
       if (!response.ok) {
@@ -414,7 +447,7 @@ export class RemoteRuntime {
    * Probe every advertised /api origin for the forged-Host exposure this row
    * cannot gate: the connection plugin's fence is the one seam no plugin can
    * mount a gate into. A re-opened /api (a re-added --trusted-host, or the
-   * SDK's LAN auto-trust under 0.0.0.0) then shows on the panel and the log
+   * SDK's LAN auto-trust under a LAN bind) then shows on the panel and the log
    * instead of silently serving unpaired clients.
    */
   private runPostureProbe(): void {
@@ -429,7 +462,7 @@ export class RemoteRuntime {
     const claim = claimPostureKey(this.postureKey, key)
     if (!claim.run) return
     this.postureKey = claim.next
-    void probePosture({ port: this.ctx.webServer.port, targets }).then((snapshot) => {
+    void probePosture({ port: this.ctx.webServer.port, host: this.ctx.webServer.host, targets }).then((snapshot) => {
       this.service.setPosture(snapshot)
       const exposedHosts = snapshot.hosts.filter(host => host.exposed).map(host => host.host)
       const exposed = exposedHosts.length > 0
@@ -557,7 +590,7 @@ export class RemoteRuntime {
   private applyLanBindWork(value: ResolvedConfig): void {
     if (value.lanBind === undefined) return
     const startup = this.ctx.get('webStartup') as StartupFacts | undefined
-    const desiredHost = desiredBindHost(value.lanBind === true, startup?.host)
+    const desiredHost = desiredBindHost(value.lanBind === true, startup?.host, lanBindHost())
     const desiredPort = desiredBindPort(startup?.port, Number.isFinite(this.ctx.webServer.port) ? this.ctx.webServer.port : undefined)
     if (desiredPort === undefined) {
       console.error('dsh-remote-web: cannot assert the lan-bind block — the web server port is not known yet')

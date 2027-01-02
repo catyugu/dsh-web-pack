@@ -8497,13 +8497,13 @@ var PairingService = class {
    * default is the public base (when configured) or the first interface.
    * Unknown addresses are refused.
    * @returns the token secret and its expiry.
-   * @throws {Error} when no reachable base exists (no all-interfaces bind and
-   * no public base) — callers surface this as the lan-required state instead
-   * of minting an unusable QR.
+   * @throws {Error} when no reachable base exists (no LAN bind and no public
+   * base) — callers surface this as the lan-required state instead of
+   * minting an unusable QR.
    */
   issue(workspaceId, address) {
     if (this.lanBases.size === 0 && this.publicBase === void 0) {
-      throw new Error("dsh-remote-web: pairing requires a reachable bind (--host 0.0.0.0 or publicBaseUrl)");
+      throw new Error("dsh-remote-web: pairing requires a reachable bind (--host <local LAN address> or publicBaseUrl)");
     }
     if (address !== void 0 && !this.lanBases.has(address)) {
       throw new UnknownLanAddressError(address);
@@ -8786,9 +8786,10 @@ function dshHome(env = process.env, home = homedir()) {
 }
 
 // packages/dsh-remote-web/src/ingress/lan-bind-plan.ts
-function desiredBindHost(lanBind, startupHost) {
-  if (startupHost === "0.0.0.0" || startupHost === "127.0.0.1") return startupHost;
-  return lanBind ? "0.0.0.0" : "127.0.0.1";
+function desiredBindHost(lanBind, startupHost, lanHost) {
+  if (startupHost !== void 0 && startupHost !== "") return startupHost;
+  if (lanBind && lanHost !== void 0 && lanHost !== "") return lanHost;
+  return "127.0.0.1";
 }
 function desiredBindPort(startupPort, livePort) {
   if (typeof startupPort === "number" && Number.isFinite(startupPort)) return startupPort;
@@ -8950,6 +8951,27 @@ function providePairingAccess(ctx, check) {
   return ctx.provide(REMOTE_WEB_UI_PAIRING, access);
 }
 
+// packages/dsh-remote-web/src/http/paths.ts
+var PAIR_PATHS = {
+  issue: "/api/pair/issue",
+  accept: "/api/pair/accept",
+  stop: "/api/pair/stop",
+  revoke: "/api/pair/revoke",
+  heartbeat: "/api/pair/heartbeat",
+  status: "/api/pair/status",
+  events: "/api/pair/events",
+  lanBind: "/api/pair/lan-bind",
+  /** Top-level accept-and-redirect entry the QR link points at. */
+  acceptPage: "/pair-accept",
+  /** The cookieless app landing: serves the official shell for a paired device. */
+  appPage: "/pair-app",
+  /**
+   * The reopen service worker (registered by the capture script). Root-level
+   * path so its default script-directory scope already covers `/`.
+   */
+  appServiceWorker: "/pair-app.sw.js"
+};
+
 // packages/dsh-remote-web/src/pairing/pair-grant.ts
 import { randomBytes as randomBytes3 } from "node:crypto";
 var DEFAULT_PAIR_GRANT_TTL_MS = 6e4;
@@ -9004,6 +9026,24 @@ function createPairGrantStore(options = {}) {
   };
 }
 
+// packages/dsh-remote-web/src/ingress/lan.ts
+import { networkInterfaces } from "node:os";
+function lanIPv4Addresses() {
+  return Object.values(networkInterfaces()).flat().filter((iface) => {
+    return iface !== void 0 && iface.family === "IPv4" && !iface.internal;
+  }).map((iface) => iface.address);
+}
+function isPrivateLanAddress(address) {
+  const parts = address.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return false;
+  const [a, b] = parts;
+  return a === 10 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168;
+}
+function lanBindHost() {
+  const addresses = lanIPv4Addresses();
+  return addresses.find(isPrivateLanAddress) ?? addresses[0];
+}
+
 // packages/dsh-remote-web/src/http/fence.ts
 function isTrustedApiRequest(request, trustedHosts) {
   if (!isTrustedHost(request, trustedHosts)) return false;
@@ -9015,6 +9055,19 @@ function isTrustedApiRequest(request, trustedHosts) {
   } catch {
     return false;
   }
+}
+function normalizePeer(address) {
+  if (address === void 0) return void 0;
+  const lower = address.toLowerCase();
+  return lower.startsWith("::ffff:") ? lower.slice("::ffff:".length) : lower;
+}
+function isLocalDesktopRequest(request) {
+  const localAddresses = lanIPv4Addresses().map((address) => normalizePeer(address)).filter((address) => address !== void 0);
+  if (localAddresses.length === 0) return false;
+  const socket = request.socket;
+  const remote = normalizePeer(socket?.remoteAddress);
+  if (remote === void 0 || !localAddresses.includes(remote)) return false;
+  return isTrustedApiRequest(request, localAddresses);
 }
 function isTrustedHost(request, trustedHosts) {
   const host = request.headers.host;
@@ -9164,7 +9217,7 @@ function createAcceptRateLimiter() {
 function createPairingFences(deps) {
   const dynamicTrustedHosts = /* @__PURE__ */ new Set();
   return {
-    loopback: (req) => isTrustedApiRequest(req, []),
+    desktop: (req) => isTrustedApiRequest(req, []) || isLocalDesktopRequest(req),
     lan: (req, navigation = false) => {
       const publicHost = publicHostOf(deps.service.publicBaseUrl);
       const bases = deps.service.lanAddresses;
@@ -9258,27 +9311,6 @@ function deviceCookieOf(req, cookieName, deviceId) {
   return `${cookieName}=${deviceId}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${String(COOKIE_MAX_AGE_SEC)}${secure}`;
 }
 
-// packages/dsh-remote-web/src/http/paths.ts
-var PAIR_PATHS = {
-  issue: "/api/pair/issue",
-  accept: "/api/pair/accept",
-  stop: "/api/pair/stop",
-  revoke: "/api/pair/revoke",
-  heartbeat: "/api/pair/heartbeat",
-  status: "/api/pair/status",
-  events: "/api/pair/events",
-  lanBind: "/api/pair/lan-bind",
-  /** Top-level accept-and-redirect entry the QR link points at. */
-  acceptPage: "/pair-accept",
-  /** The cookieless app landing: serves the official shell for a paired device. */
-  appPage: "/pair-app",
-  /**
-   * The reopen service worker (registered by the capture script). Root-level
-   * path so its default script-directory scope already covers `/`.
-   */
-  appServiceWorker: "/pair-app.sw.js"
-};
-
 // packages/dsh-remote-web/src/http/pair-routes.ts
 var MAX_BODY_BYTES = 4096;
 var PairingEventsStream = class {
@@ -9366,7 +9398,7 @@ function makePairRoutes(deps) {
   };
   const handleIssue = async (req, res) => {
     if (!requireMethod(req, res, "POST")) return;
-    if (!fences.loopback(req)) {
+    if (!fences.desktop(req)) {
       writeJson(res, 403, { ok: false, code: "forbidden" });
       return;
     }
@@ -9437,7 +9469,7 @@ function makePairRoutes(deps) {
   };
   const handleStop = async (req, res) => {
     if (!requireMethod(req, res, "POST")) return;
-    if (!fences.loopback(req)) {
+    if (!fences.desktop(req)) {
       writeJson(res, 403, { ok: false, code: "forbidden" });
       return;
     }
@@ -9448,7 +9480,7 @@ function makePairRoutes(deps) {
   };
   const handleRevoke = async (req, res) => {
     if (!requireMethod(req, res, "POST")) return;
-    if (!fences.loopback(req)) {
+    if (!fences.desktop(req)) {
       writeJson(res, 403, { ok: false, code: "forbidden" });
       return;
     }
@@ -9490,7 +9522,7 @@ function makePairRoutes(deps) {
     const enabled = isEnabled();
     const deviceId = readCookie(req.headers.cookie, service.config.cookieName);
     const paired = enabled && deviceId !== void 0 && service.hasDevice(deviceId);
-    const local = isLoopbackClient(req);
+    const local = fences.desktop(req);
     const snapshot2 = observableSnapshot();
     const { devices: _devices, ...rest } = snapshot2;
     const visible = paired || local ? { ...rest, tunnelTokenStored: tunnelTokenStored() } : { phase: snapshot2.phase, lanAvailable: snapshot2.lanAvailable };
@@ -9498,7 +9530,7 @@ function makePairRoutes(deps) {
   };
   const handleEvents = (req, res) => {
     if (!requireMethod(req, res, "GET")) return;
-    if (!fences.loopback(req)) {
+    if (!fences.desktop(req)) {
       writeJson(res, 403, { ok: false, code: "forbidden" });
       return;
     }
@@ -9507,7 +9539,7 @@ function makePairRoutes(deps) {
   };
   const handleLanBind = (req, res) => {
     if (!requireMethod(req, res, "GET")) return;
-    if (!fences.loopback(req)) {
+    if (!fences.desktop(req)) {
       writeJson(res, 403, { ok: false, code: "forbidden" });
       return;
     }
@@ -9701,10 +9733,11 @@ function appShellCaptureScript(deviceId) {
 }
 function patchAppShell(html, deviceId) {
   const script = appShellCaptureScript(deviceId);
-  const head = /<head[^>]*>/i.exec(html);
-  if (head === null) return script + html;
+  const rewritten = html.replaceAll('href="plugins/', 'href="remote/plugins/').replaceAll('src="plugins/', 'src="remote/plugins/').replaceAll('"url":"plugins/', '"url":"remote/plugins/').replaceAll('href="./assets/', 'href="remote/assets/').replaceAll('src="./assets/', 'src="remote/assets/');
+  const head = /<head[^>]*>/i.exec(rewritten);
+  if (head === null) return script + rewritten;
   const end = head.index + head[0].length;
-  return html.slice(0, end) + script + html.slice(end);
+  return rewritten.slice(0, end) + script + rewritten.slice(end);
 }
 function pairingFailurePage() {
   return [
@@ -9884,14 +9917,18 @@ var HTTP_FORWARD_RESPONSE_HEADERS = [
   "etag",
   "last-modified"
 ];
-function proxyLoopbackHttp(req, res, port, upstreamPath, auth) {
+function authorityFor(host, port) {
+  const bracketed = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  return `${bracketed}:${String(port)}`;
+}
+function proxyLoopbackHttp(req, res, port, host, upstreamPath, auth) {
   void Promise.resolve(auth?.ready()).catch(() => void 0).then((cookie) => {
-    pipeLoopbackHttp(req, res, port, upstreamPath, auth, typeof cookie === "string" ? cookie : void 0);
+    pipeLoopbackHttp(req, res, port, host, upstreamPath, auth, typeof cookie === "string" ? cookie : void 0);
   });
 }
-function pipeLoopbackHttp(req, res, port, upstreamPath, auth, cookie) {
+function pipeLoopbackHttp(req, res, port, host, upstreamPath, auth, cookie) {
   const headers = {
-    host: `127.0.0.1:${String(port)}`,
+    host: authorityFor(host, port),
     "sec-fetch-site": "same-origin"
   };
   const contentType = req.headers["content-type"];
@@ -9902,7 +9939,7 @@ function pipeLoopbackHttp(req, res, port, upstreamPath, auth, cookie) {
   if (typeof accept === "string") headers.accept = accept;
   if (cookie !== void 0) headers.cookie = cookie;
   const upstream = httpRequest({
-    host: "127.0.0.1",
+    host,
     port,
     path: upstreamPath,
     method: req.method,
@@ -9935,10 +9972,10 @@ function pipeLoopbackHttp(req, res, port, upstreamPath, auth, cookie) {
   });
   req.pipe(upstream);
 }
-function proxyLoopbackUpgrade(req, socket, head, port, upstreamPath, options = {}) {
+function proxyLoopbackUpgrade(req, socket, head, port, host, upstreamPath, options = {}) {
   const lines = [
     `GET ${upstreamPath} HTTP/1.1`,
-    `Host: 127.0.0.1:${String(port)}`,
+    `Host: ${authorityFor(host, port)}`,
     "Upgrade: websocket",
     "Connection: Upgrade"
   ];
@@ -9951,7 +9988,7 @@ function proxyLoopbackUpgrade(req, socket, head, port, upstreamPath, options = {
   const handshake = `${lines.join("\r\n")}\r
 \r
 `;
-  const upstream = connect(port, "127.0.0.1");
+  const upstream = connect(port, host);
   socket.setKeepAlive(true, 2e4);
   upstream.setKeepAlive(true, 2e4);
   let closed = false;
@@ -10004,6 +10041,7 @@ function innerPathOf(pathname) {
   const rest = pathname.slice(REMOTE_PREFIX.length);
   if (!rest.startsWith("/")) return void 0;
   const segments = rest.slice(1).split("/");
+  if (segments.length > 1 && segments[segments.length - 1] === "") segments.pop();
   if (segments.length === 0 || segments.some((segment) => !isSafeSegment(segment))) {
     return void 0;
   }
@@ -10054,7 +10092,7 @@ function makeRemoteApiRoutes(deps) {
       envelopeError(res, 403, "invalid-request", "forbidden", denied);
       return;
     }
-    proxyLoopbackHttp(req, res, port, `${inner}${url.search}`, deps.auth);
+    proxyLoopbackHttp(req, res, port, deps.host, `${inner}${url.search}`, deps.auth);
   };
   return [{ kind: "prefix", path: REMOTE_PREFIX, auth: "anonymous", handler }];
 }
@@ -10104,7 +10142,7 @@ function makeRemoteApiUpgradeRoutes(deps) {
         socket.destroy();
       };
       const release = service.lease(paired, close);
-      proxyLoopbackUpgrade(req, socket, head, port, inner, {
+      proxyLoopbackUpgrade(req, socket, head, port, deps.host, inner, {
         ...typeof cookie === "string" ? { cookie } : {},
         onClosed: release
       });
@@ -10213,7 +10251,7 @@ var defaultRequest = (options, onStatus) => {
   });
   return request;
 };
-async function probeHost(port, hostHeader, request, timeoutMs) {
+async function probeHost(port, host, hostHeader, request, timeoutMs) {
   return await new Promise((resolve3) => {
     let settled = false;
     const finish = (exposed) => {
@@ -10224,7 +10262,7 @@ async function probeHost(port, hostHeader, request, timeoutMs) {
       resolve3(exposed);
     };
     const handle = request({
-      host: "127.0.0.1",
+      host,
       port,
       method: "POST",
       path: "/api/session.list",
@@ -10243,13 +10281,13 @@ async function probeHost(port, hostHeader, request, timeoutMs) {
   });
 }
 async function probePosture(options) {
-  const { port, targets } = options;
+  const { port, host, targets } = options;
   const request = options.request ?? defaultRequest;
   const timeoutMs = options.timeoutMs ?? 3e3;
   const now = options.now ?? (() => Date.now());
   const hosts = [];
   for (const target of targets) {
-    hosts.push({ host: target, exposed: await probeHost(port, target, request, timeoutMs) });
+    hosts.push({ host: target, exposed: await probeHost(port, host, target, request, timeoutMs) });
   }
   return { checkedAt: now(), hosts };
 }
@@ -10259,14 +10297,6 @@ function claimPostureKey(current, key) {
 }
 function releasePostureKey(current, attempted) {
   return current === attempted ? void 0 : current;
-}
-
-// packages/dsh-remote-web/src/ingress/lan.ts
-import { networkInterfaces } from "node:os";
-function lanIPv4Addresses() {
-  return Object.values(networkInterfaces()).flat().filter((iface) => {
-    return iface !== void 0 && iface.family === "IPv4" && !iface.internal;
-  }).map((iface) => iface.address);
 }
 
 // packages/dsh-remote-web/src/ingress/firewall.ts
@@ -10918,6 +10948,13 @@ function portOf(targetUrl) {
     return "";
   }
 }
+function funnelTargetOf(targetUrl) {
+  const port = portOf(targetUrl);
+  if (port === "") return void 0;
+  const hostname = new URL(targetUrl).hostname;
+  const loopback = hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || hostname === "::1";
+  return loopback ? port : targetUrl;
+}
 function createTailscaleProvider(seams = {}) {
   const binary = () => seams.binary ?? tailscaleBinaryPath();
   const run = seams.run ?? runTailscale;
@@ -10951,6 +10988,7 @@ function createTailscaleProvider(seams = {}) {
     launch(spec) {
       const handle = new EventEmitter3();
       const port = portOf(spec.targetUrl);
+      const funnelTarget = funnelTargetOf(spec.targetUrl);
       let stopped = false;
       const fail = (message) => {
         log(message);
@@ -10958,11 +10996,11 @@ function createTailscaleProvider(seams = {}) {
         handle.emit("exit", 1, null);
       };
       void (async () => {
-        if (port === "") {
+        if (port === "" || funnelTarget === void 0) {
           fail(`the local origin ${spec.targetUrl} names no port`);
           return;
         }
-        const enabled = await run(binary(), ["funnel", "--bg", port]).catch((error) => {
+        const enabled = await run(binary(), ["funnel", "--bg", funnelTarget]).catch((error) => {
           fail(error instanceof Error ? error.message : String(error));
           return void 0;
         });
@@ -10980,7 +11018,8 @@ function createTailscaleProvider(seams = {}) {
         });
         if (verification === void 0 || stopped) return;
         const host = dnsNameOf(status?.stdout ?? "");
-        const serving = verification.code === 0 && verification.stdout.includes(`127.0.0.1:${port}`);
+        const targetAuthority = funnelTarget === port ? `127.0.0.1:${port}` : `${new URL(funnelTarget).hostname}:${port}`;
+        const serving = verification.code === 0 && verification.stdout.includes(targetAuthority);
         if (host === void 0 || !serving) {
           fail("tailscale funnel did not confirm the mapping to this server");
           return;
@@ -11010,7 +11049,7 @@ var PLAN_PROBLEMS = {
   "host-invalid": "the fixed-domain tunnel hostname is not an http(s) URL",
   "token-missing": "the fixed-domain tunnel needs its Cloudflare tunnel token"
 };
-function planOf(value, port) {
+function planOf(value, port, host) {
   const provider = PROVIDERS[value.tunnel ?? ""];
   if (provider === void 0) return { mode: "off" };
   const result = provider.plan(value);
@@ -11019,9 +11058,12 @@ function planOf(value, port) {
   }
   return {
     mode: provider.id,
-    targetUrl: `http://127.0.0.1:${String(port)}`,
+    targetUrl: `http://${hostForUrl(host)}:${String(port)}`,
     settings: result.settings
   };
+}
+function hostForUrl(host) {
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
 }
 function providerOf(id) {
   return PROVIDERS[id];
@@ -11631,6 +11673,17 @@ var UUID_POLYFILL_SCRIPT = [
 // packages/dsh-remote-web/src/runtime/remote-runtime.ts
 var SWEEP_INTERVAL_MS = 1e4;
 var APP_SHELL_TTL_MS = 3e4;
+var LOOPBACK_BIND_HOSTS = /* @__PURE__ */ new Set(["127.0.0.1", "::1", "localhost", "0:0:0:0:0:0:0:1"]);
+var PACK_EXACT_PATHS = new Set(Object.values(PAIR_PATHS));
+function isPackRoutePath(pathname) {
+  return PACK_EXACT_PATHS.has(pathname) || pathname === REMOTE_PREFIX || pathname.startsWith(`${REMOTE_PREFIX}/`);
+}
+function isLanBindHost(host) {
+  return host !== void 0 && host !== "" && !LOOPBACK_BIND_HOSTS.has(host);
+}
+function hostForUrl2(host) {
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+}
 var RemoteRuntime = class {
   ctx;
   resolve;
@@ -11664,7 +11717,7 @@ var RemoteRuntime = class {
     });
     this.innerAuth = createInnerAuth(() => {
       if (!Number.isFinite(ctx.webServer.port)) return void 0;
-      const base = `http://127.0.0.1:${String(ctx.webServer.port)}/`;
+      const base = `http://${hostForUrl2(ctx.webServer.host)}:${String(ctx.webServer.port)}/`;
       try {
         const entries = [];
         ctx.emit(ctx.webServer, "webserver/entry-url", base, entries);
@@ -11683,11 +11736,17 @@ var RemoteRuntime = class {
   }
   /** Mount everything that lives for the fiber's lifetime, then apply config once. */
   start() {
-    const bindKnown = (this.ctx.webServer.host === "0.0.0.0" || this.ctx.webServer.host === "127.0.0.1") && Number.isFinite(this.ctx.webServer.port);
+    const host = this.ctx.webServer.host;
+    const port = this.ctx.webServer.port;
+    const bindKnown = typeof host === "string" && host !== "" && Number.isFinite(port);
     if (bindKnown) {
-      const lanBases = this.ctx.webServer.host === "0.0.0.0" ? lanIPv4Addresses().map((address) => ({ address, base: `http://${address}:${String(this.ctx.webServer.port)}` })) : [];
+      const lanBases = isLanBindHost(host) ? [{ address: host, base: `http://${hostForUrl2(host)}:${String(port)}` }] : [];
       this.service.setLanBases(lanBases);
     }
+    this.ctx.effect(() => this.ctx.on("webserver/authorize", (request, policy) => {
+      if (policy !== "anonymous" || !isPackRoutePath(request.url.pathname)) return void 0;
+      return { kind: "allow" };
+    }, { prepend: true }), "dsh-remote-web: authorize pack routes");
     const initialPostureTimer = nodeSetTimeout(() => {
       this.runPostureProbe();
     }, 5e3);
@@ -11714,8 +11773,8 @@ var RemoteRuntime = class {
       const urls = this.service.lanAddresses.map((ip) => `http://${ip}:${String(this.ctx.webServer.port)}`).join(" , ");
       console.log(`dsh-remote-web: the paired Web GUI is reachable on LAN at ${urls}`);
     }
-    if (this.ctx.webServer.host === "0.0.0.0") {
-      console.warn("dsh-remote-web: LAN-exposed bind \u2014 pairing gates the /remote channel; direct /api stays under the harness fence + browser auth (a pause or revoke does not invalidate an already-redeemed browser credential)");
+    if (isLanBindHost(host)) {
+      console.warn(`dsh-remote-web: LAN-exposed bind (${host}) \u2014 pairing gates the /remote channel; direct /api stays under the harness fence + browser auth (a pause or revoke does not invalidate an already-redeemed browser credential)`);
     }
     this.ctx.effect(() => () => {
       this.lanBindWorkPending = false;
@@ -11746,7 +11805,7 @@ var RemoteRuntime = class {
     const value = this.resolve();
     this.service.config = pairingConfigOf(value);
     this.scheduleLanBindWork();
-    const plan = value.enabled ? planOf(value, this.ctx.webServer.port) : { mode: "off" };
+    const plan = value.enabled ? planOf(value, this.ctx.webServer.port, this.ctx.webServer.host) : { mode: "off" };
     this.tunnelMode = plan.mode;
     this.publicBase.setMode(plan.mode);
     if (plan.mode === "off") {
@@ -11800,6 +11859,7 @@ var RemoteRuntime = class {
         ...makeRemoteApiRoutes({
           service: this.service,
           port: this.ctx.webServer.port,
+          host: this.ctx.webServer.host,
           enabled: () => this.resolve().enabled,
           auth: this.innerAuth
         })
@@ -11807,6 +11867,7 @@ var RemoteRuntime = class {
       const upgrades = makeRemoteApiUpgradeRoutes({
         service: this.service,
         port: this.ctx.webServer.port,
+        host: this.ctx.webServer.host,
         enabled: () => this.resolve().enabled,
         auth: this.innerAuth
       });
@@ -11853,18 +11914,19 @@ var RemoteRuntime = class {
     } catch {
       state = { blockPresent: false };
     }
-    const lanOn = state.host === "0.0.0.0";
+    const lanOn = isLanBindHost(state.host);
     const port = Number.isFinite(this.ctx.webServer.port) ? this.ctx.webServer.port : this.lastKnownPort;
     if (Number.isFinite(this.ctx.webServer.port)) this.lastKnownPort = this.ctx.webServer.port;
     const startup = this.ctx.get("webStartup");
-    const desiredHost = resolvedNow.lanBind === void 0 ? void 0 : desiredBindHost(resolvedNow.lanBind === true, startup?.host);
+    const liveHost = this.ctx.webServer.host;
+    const desiredHost = resolvedNow.lanBind === void 0 ? void 0 : desiredBindHost(resolvedNow.lanBind === true, startup?.host, lanBindHost());
     return {
       profile: resolvedNow.profile,
       setting: resolvedNow.lanBind ?? null,
       blockHost: state.host ?? null,
       bindHost: this.ctx.webServer.host,
       port,
-      lanUrls: this.ctx.webServer.host === "0.0.0.0" && port !== void 0 ? lanIPv4Addresses().map((address) => `http://${address}:${String(port)}`) : [],
+      lanUrls: port !== void 0 && isLanBindHost(liveHost) ? [`http://${hostForUrl2(liveHost)}:${String(port)}`] : [],
       firewall: port !== void 0 ? firewallSummary(port, lanOn) : { ok: true, managed: false },
       platform: process.platform,
       // The running bind does not follow the block on every deployment (the
@@ -11907,7 +11969,7 @@ var RemoteRuntime = class {
     if (this.appShellCache !== void 0 && Date.now() - this.appShellCache.at < APP_SHELL_TTL_MS) return this.appShellCache.html;
     const cookie = await this.innerAuth.ready();
     try {
-      const response = await fetch(`http://127.0.0.1:${String(this.ctx.webServer.port)}/`, withIdentityEncoding({
+      const response = await fetch(`http://${hostForUrl2(this.ctx.webServer.host)}:${String(this.ctx.webServer.port)}/`, withIdentityEncoding({
         headers: cookie !== void 0 ? { cookie } : void 0
       }));
       if (!response.ok) {
@@ -11925,7 +11987,7 @@ var RemoteRuntime = class {
    * Probe every advertised /api origin for the forged-Host exposure this row
    * cannot gate: the connection plugin's fence is the one seam no plugin can
    * mount a gate into. A re-opened /api (a re-added --trusted-host, or the
-   * SDK's LAN auto-trust under 0.0.0.0) then shows on the panel and the log
+   * SDK's LAN auto-trust under a LAN bind) then shows on the panel and the log
    * instead of silently serving unpaired clients.
    */
   runPostureProbe() {
@@ -11940,7 +12002,7 @@ var RemoteRuntime = class {
     const claim = claimPostureKey(this.postureKey, key);
     if (!claim.run) return;
     this.postureKey = claim.next;
-    void probePosture({ port: this.ctx.webServer.port, targets }).then((snapshot2) => {
+    void probePosture({ port: this.ctx.webServer.port, host: this.ctx.webServer.host, targets }).then((snapshot2) => {
       this.service.setPosture(snapshot2);
       const exposedHosts = snapshot2.hosts.filter((host) => host.exposed).map((host) => host.host);
       const exposed = exposedHosts.length > 0;
@@ -12049,7 +12111,7 @@ var RemoteRuntime = class {
   applyLanBindWork(value) {
     if (value.lanBind === void 0) return;
     const startup = this.ctx.get("webStartup");
-    const desiredHost = desiredBindHost(value.lanBind === true, startup?.host);
+    const desiredHost = desiredBindHost(value.lanBind === true, startup?.host, lanBindHost());
     const desiredPort = desiredBindPort(startup?.port, Number.isFinite(this.ctx.webServer.port) ? this.ctx.webServer.port : void 0);
     if (desiredPort === void 0) {
       console.error("dsh-remote-web: cannot assert the lan-bind block \u2014 the web server port is not known yet");

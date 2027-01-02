@@ -1906,7 +1906,7 @@ function LanBindStatus({ t }) {
     };
   }, []);
   if (frame === void 0) return null;
-  const lanOn = frame.blockHost === "0.0.0.0";
+  const lanOn = frame.blockHost !== null && frame.blockHost !== "" && frame.blockHost !== "127.0.0.1" && frame.blockHost !== "::1" && frame.blockHost !== "localhost" && frame.blockHost !== "0:0:0:0:0:0:0:1";
   const firewallText = frame.firewall.managed ? t(frame.firewall.ok ? "lan.firewall.ok" : "lan.firewall.bad") : t("lan.firewall.unmanaged");
   const lines = [
     t("lan.bind", { host: frame.bindHost, port: String(frame.port) }) + " \xB7 " + firewallText
@@ -2453,7 +2453,7 @@ var zh = {
   "status.disconnected": "\u5DF2\u914D\u5BF9\u8BBE\u5907\u79BB\u7EBF",
   "status.stopped": "\u5DF2\u505C\u6B62\u8FDC\u7A0B\u8BBF\u95EE",
   "status.lanRequired": "\u6B64\u529F\u80FD\u9700\u8981\u5C40\u57DF\u7F51\u7ED1\u5B9A\u6216\u516C\u7F51\u5730\u5740\u624D\u80FD\u4F7F\u7528",
-  "status.lanRequiredHint": "\u5F53\u524D\u670D\u52A1\u4EC5\u7ED1\u5B9A\u5728 127.0.0.1 \u4E14\u672A\u914D\u7F6E\u516C\u7F51\u5730\u5740\uFF0C\u624B\u673A\u65E0\u6CD5\u8BBF\u95EE\u3002\u8BF7\u5728\u4E0B\u9762\u7684\u8BBE\u7F6E\u91CC\u6253\u5F00\u201C\u5C40\u57DF\u7F51\u8BBF\u95EE\u201D\uFF0C\u6216\u7528 dsh web --host 0.0.0.0 \u91CD\u65B0\u542F\u52A8\uFF0C\u6216\u586B\u5199\u5185\u7F51\u7A7F\u900F\u7684\u516C\u7F51\u5730\u5740\u3002",
+  "status.lanRequiredHint": "\u5F53\u524D\u670D\u52A1\u4EC5\u7ED1\u5B9A\u5728 127.0.0.1 \u4E14\u672A\u914D\u7F6E\u516C\u7F51\u5730\u5740\uFF0C\u624B\u673A\u65E0\u6CD5\u8BBF\u95EE\u3002\u8BF7\u5728\u4E0B\u9762\u7684\u8BBE\u7F6E\u91CC\u6253\u5F00\u201C\u5C40\u57DF\u7F51\u8BBF\u95EE\u201D\uFF0C\u6216\u7528 dsh web --host <\u672C\u673A\u5C40\u57DF\u7F51\u5730\u5740> \u91CD\u65B0\u542F\u52A8\uFF0C\u6216\u586B\u5199\u5185\u7F51\u7A7F\u900F\u7684\u516C\u7F51\u5730\u5740\u3002",
   "status.loopbackRequired": "\u914D\u5BF9\u9762\u677F\u4EC5\u9650\u672C\u673A\u4F7F\u7528",
   "status.loopbackRequiredHint": "\u8BF7\u901A\u8FC7 http://127.0.0.1 \u6253\u5F00\u6B64\u9875\u9762\u540E\u91CD\u8BD5\uFF1B\u624B\u673A\u8BF7\u4F7F\u7528\u914D\u5BF9\u94FE\u63A5\u8BBF\u95EE\u3002",
   "status.unreachable": "\u65E0\u6CD5\u8FDE\u63A5\u914D\u5BF9\u670D\u52A1",
@@ -2537,11 +2537,11 @@ var zh = {
   "settings.tunnelTokenMissing": "\u56FA\u5B9A\u57DF\u540D\u96A7\u9053\u9700\u8981\u586B\u5199 Cloudflare \u96A7\u9053\u4EE4\u724C\u3002",
   "settings.sectionLan": "\u5C40\u57DF\u7F51\u8BBF\u95EE",
   "settings.lanBind": "\u7ED1\u5B9A\u5730\u5740",
-  "settings.lanBindHint": "\u51B3\u5B9A Web \u670D\u52A1\u662F\u5426\u5BF9\u5C40\u57DF\u7F51\u5F00\u653E\u3002\u6539\u52A8\u4F1A\u5199\u5165 profile \u8865\u4E01\uFF0C\u901A\u5E38\u5728\u91CD\u542F dsh web \u540E\u751F\u6548\u3002",
+  "settings.lanBindHint": "\u51B3\u5B9A Web \u670D\u52A1\u662F\u5426\u5BF9\u5C40\u57DF\u7F51\u5F00\u653E\uFF1B\u5F00\u542F\u65F6\u7ED1\u5B9A\u672C\u673A\u5C40\u57DF\u7F51\u5730\u5740\u3002\u6539\u52A8\u4F1A\u5199\u5165 profile \u8865\u4E01\uFF0C\u901A\u5E38\u5728\u91CD\u542F dsh web \u540E\u751F\u6548\u3002",
   "settings.lanFollow": "\u8DDF\u968F\u542F\u52A8\u53C2\u6570",
   "settings.lanFollowDetail": "\u63D2\u4EF6\u4E0D\u6539\u5199 profile \u8865\u4E01\uFF0C\u7ED1\u5B9A\u7531 dsh web --host \u51B3\u5B9A\u3002",
-  "settings.lanOn": "\u5BF9\u5C40\u57DF\u7F51\u5F00\u653E\uFF080.0.0.0\uFF09",
-  "settings.lanOnDetail": "\u5199\u5165 profile \u8865\u4E01\u628A\u7ED1\u5B9A\u9ED8\u8BA4\u6539\u4E3A 0.0.0.0\uFF0C\u5E76\u653E\u884C\u4E3B\u673A\u9632\u706B\u5899\u3002",
+  "settings.lanOn": "\u5BF9\u5C40\u57DF\u7F51\u5F00\u653E\uFF08\u7ED1\u5B9A\u672C\u673A\u5C40\u57DF\u7F51\u5730\u5740\uFF09",
+  "settings.lanOnDetail": "\u5199\u5165 profile \u8865\u4E01\u628A\u7ED1\u5B9A\u6539\u4E3A\u672C\u673A\u5C40\u57DF\u7F51\u5730\u5740\uFF0C\u5E76\u653E\u884C\u4E3B\u673A\u9632\u706B\u5899\u3002",
   "settings.lanOff": "\u4EC5\u672C\u673A\uFF08127.0.0.1\uFF09",
   "settings.lanOffDetail": "\u5199\u5165 profile \u8865\u4E01\u628A\u7ED1\u5B9A\u56FA\u5B9A\u4E3A 127.0.0.1\u3002",
   "settings.sectionOther": "\u5176\u4ED6",
@@ -2586,7 +2586,7 @@ var en = {
   "status.disconnected": "Paired devices offline",
   "status.stopped": "Remote access stopped",
   "status.lanRequired": "This feature needs a LAN bind or a public address",
-  "status.lanRequiredHint": "The server is bound to 127.0.0.1 and no public address is configured, so a phone cannot reach it. Turn on LAN access in the settings below, or restart with dsh web --host 0.0.0.0, or set the tunneled public address.",
+  "status.lanRequiredHint": "The server is bound to 127.0.0.1 and no public address is configured, so a phone cannot reach it. Turn on LAN access in the settings below, or restart with dsh web --host <local LAN address>, or set the tunneled public address.",
   "status.loopbackRequired": "The pairing panel works on this machine only",
   "status.loopbackRequiredHint": "Open this page at http://127.0.0.1 to mint a QR code; phones use the paired link.",
   "status.unreachable": "Cannot reach the pairing service",
@@ -2670,11 +2670,11 @@ var en = {
   "settings.tunnelTokenMissing": "The fixed-domain tunnel needs its Cloudflare tunnel token.",
   "settings.sectionLan": "LAN access",
   "settings.lanBind": "Bind address",
-  "settings.lanBindHint": "Whether the web server listens on the local network. A change is written into the profile patch and usually applies after dsh web restarts.",
+  "settings.lanBindHint": "Whether the web server listens on the local network; the on-state binds one concrete local LAN address. A change is written into the profile patch and usually applies after dsh web restarts.",
   "settings.lanFollow": "Follow the launch flags",
   "settings.lanFollowDetail": "The plugin leaves the profile patch alone; dsh web --host decides the bind.",
-  "settings.lanOn": "Open to the LAN (0.0.0.0)",
-  "settings.lanOnDetail": "Writes the profile patch to default the bind to 0.0.0.0 and opens the host firewall.",
+  "settings.lanOn": "Open to the LAN (concrete local address)",
+  "settings.lanOnDetail": "Writes the profile patch to bind a concrete local LAN address and opens the host firewall.",
   "settings.lanOff": "This machine only (127.0.0.1)",
   "settings.lanOffDetail": "Writes the profile patch to pin the bind to 127.0.0.1.",
   "settings.sectionOther": "Other",

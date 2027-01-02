@@ -14,6 +14,7 @@ import type { PairingService } from '../pairing/pairing.ts'
 import type { PairGrantStore } from '../pairing/pair-grant.ts'
 import { isLoopbackAddress } from './loopback.ts'
 import { isLoopbackClient, readCookie } from '../pairing/gate.ts'
+import { lanIPv4Addresses } from '../ingress/lan.ts'
 
 /**
  * Browser-trust fence for the /api/pair routes: the Host must be ours and any
@@ -38,6 +39,30 @@ export function isTrustedApiRequest(request: IncomingMessage, trustedHosts: read
   } catch {
     return false
   }
+}
+
+/** Normalize a socket peer address for comparison with interface literals. */
+function normalizePeer(address: string | undefined): string | undefined {
+  if (address === undefined) return undefined
+  const lower = address.toLowerCase()
+  return lower.startsWith('::ffff:') ? lower.slice('::ffff:'.length) : lower
+}
+
+/**
+ * A desktop request to one of this machine's own interface addresses. The
+ * socket peer must be one of the machine's interface addresses (a remote LAN
+ * client's peer is not), and the Host/Origin fence still applies so a page on
+ * another origin cannot reach the desktop control endpoints.
+ */
+function isLocalDesktopRequest(request: IncomingMessage): boolean {
+  const localAddresses = lanIPv4Addresses()
+    .map(address => normalizePeer(address))
+    .filter((address): address is string => address !== undefined)
+  if (localAddresses.length === 0) return false
+  const socket = request.socket as { remoteAddress?: string } | undefined
+  const remote = normalizePeer(socket?.remoteAddress)
+  if (remote === undefined || !localAddresses.includes(remote)) return false
+  return isTrustedApiRequest(request, localAddresses)
 }
 
 /**
@@ -342,8 +367,8 @@ export function createAcceptRateLimiter(): AcceptRateLimiter {
 
 /** The fences both route families consult. */
 export interface PairingFences {
-  /** Loopback-only fence: the desktop panel's control endpoints. */
-  loopback(req: IncomingMessage): boolean
+  /** The desktop's own control endpoints: loopback or this machine's interface address. */
+  desktop(req: IncomingMessage): boolean
   /**
    * Phone-facing fence: loopback, the service's live LAN literals, the
    * configured public host, extra trusted hosts, or dynamically adopted hosts.
@@ -373,7 +398,7 @@ export interface FenceDeps {
 export function createPairingFences(deps: FenceDeps): PairingFences {
   const dynamicTrustedHosts = new Set<string>()
   return {
-    loopback: req => isTrustedApiRequest(req, []),
+    desktop: req => isTrustedApiRequest(req, []) || isLocalDesktopRequest(req),
     lan: (req, navigation = false) => {
       const publicHost = publicHostOf(deps.service.publicBaseUrl)
       // The service's LAN bases re-read per request: a hot rebind (the lan-bind

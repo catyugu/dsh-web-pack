@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.1
+
+### Fixed
+
+- `dsh-remote-web` admits its own anonymous pairing, landing and `/remote`
+  routes through a prepended `webserver/authorize` listener. The public tunnel
+  host and the LAN bind host are trusted automatically; no profile `connection`
+  row edit is required on 0.4.
+- The LAN-bind toggle binds the machine's concrete LAN address instead of
+  `0.0.0.0`, which 0.4's web server rejects. The settings card, status text and
+  firewall alignment use the concrete address.
+- The paired remote app loads its client plugins and app bundles through the
+  gated `/remote` channel: 0.4's relative `plugins/??…` and `./assets/…` URLs
+  are rewritten in the paired shell, and the channel preserves the `/plugins/`
+  trailing slash the loader uses. The public and LAN pages now boot instead of
+  showing a blank body.
+- A LAN-bound server keeps its desktop control endpoints reachable from the
+  machine's own LAN address, and its inner auth/proxy and tunnel targets follow
+  the bound address, so the paired page and a tunnel work without a loopback
+  listener.
+
 ## 1.0.0
 
 The pack targets DeepSeek Harness 0.4. The 0.2 line is no longer supported.
@@ -361,4 +382,3 @@ two packages, each with its own icon and its own switch.
   reclaim attachment bytes.
 - `cordis.patch.yml` inserts one row per package, so the plugin manager shows both
   sub-components with their own titles, descriptions, and icons.
-

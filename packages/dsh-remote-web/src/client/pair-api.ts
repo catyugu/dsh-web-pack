@@ -139,9 +139,9 @@ export interface DeviceFrame {
  * @param address - optional LAN IP literal the QR must be built from (the
  * default is the first interface); unknown literals refuse with
  * 'unknown-address'.
- * @returns the issued link, the lan-required refusal (server never bound
- * 0.0.0.0), or the forbidden refusal (the loopback-only fence rejected this
- * origin — the panel is a desktop control endpoint).
+ * @returns the issued link, the lan-required refusal (server never bound a
+ * LAN address), or the forbidden refusal (the loopback-only fence rejected
+ * this origin — the panel is a desktop control endpoint).
  */
 export async function issuePair(address?: string): Promise<IssueResponse> {
   const response = await fetch('api/pair/issue', {

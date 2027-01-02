@@ -87,18 +87,24 @@ deployment fact (the popup cannot even show it).
 | `tunnel` | `off` | popup | `off`, `quick` (ephemeral hostname), `named` (fixed hostname) or `tailscale` (the node's fixed `ts.net` address via Funnel) |
 | `tunnelHost` | — | popup | the fixed public hostname `named` serves |
 | `tunnelToken` | — | popup | Cloudflare tunnel token for `named`; stored redacted |
-| `lanBind` | unset | popup | unset follows the launch flags; `true` writes `0.0.0.0`; `false` pins `127.0.0.1` |
+| `lanBind` | unset | popup | unset follows the launch flags; `true` binds the machine's concrete LAN address (the inner channel and tunnels follow it); `false` pins `127.0.0.1` |
 | `requirePairingForLan` | `true` | popup | non-loopback desktops ride the gated `/remote` channel |
 | `tokenTtlMs` | 10 min | popup | lifetime of one QR pairing link |
 | `offlineAfterMs` | 25 s | patch | a device is offline once it is quieter than this |
 | `idleExpireMs` | 30 days | patch | a silent device session is dropped after this |
 | `cookieName` | `dsh_pair` | patch | cookie carrying the paired device id |
-| `trustedHosts` | — | patch | extra host authorities trusted by the pairing fence |
+| `trustedHosts` | — | patch | extra host authorities trusted by the pairing fence; the tunnel public host and LAN bind host are trusted automatically |
 | `devicesFile` | fork path | patch | override for the device store |
 | `profile` | launched profile | patch | profile whose patch the LAN bind manages |
 
 `DSH_REMOTE_TUNNEL_HOST` overrides `tunnelHost` from the environment, for
 deployments that inject the public hostname at boot.
+
+The pack registers a prepended `webserver/authorize` listener that admits its
+own anonymous pairing, landing and `/remote` routes. The tunnel public host and
+the LAN bind host are trusted automatically; `trustedHosts` is only for extra
+authorities such as a reverse proxy. No profile `connection` row edit is
+needed.
 
 ## Building
 

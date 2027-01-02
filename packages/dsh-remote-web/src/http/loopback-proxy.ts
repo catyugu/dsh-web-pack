@@ -1,10 +1,11 @@
 /**
- * Loopback-shaped reverse proxy used by the remote desktop channel: after
- * the pairing cookie gate, traffic is re-issued to 127.0.0.1 so sibling
- * plugin fences (socket + Host loopback) accept it. Origin, cookies, and
- * caller-controlled Sec-Fetch markers are dropped. HTTP requests receive a
- * synthetic same-origin marker after the pairing gate so sibling loopback
- * routes that require a browser tripwire accept the authenticated proxy.
+ * Inner reverse proxy used by the remote desktop channel: after the pairing
+ * cookie gate, traffic is re-issued to the web server's bound address so
+ * sibling plugin fences (loopback, or the bind-address trust) accept it.
+ * Origin, cookies, and caller-controlled Sec-Fetch markers are dropped. HTTP
+ * requests receive a synthetic same-origin marker after the pairing gate so
+ * sibling routes that require a browser tripwire accept the authenticated
+ * proxy.
  */
 
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:http'
@@ -14,7 +15,7 @@ import type { Duplex } from 'node:stream'
 import { writeJson } from './http.ts'
 import type { InnerAuth } from './inner-auth.ts'
 
-/** WebSocket handshake headers forwarded to the loopback upstream. */
+/** WebSocket handshake headers forwarded to the inner upstream. */
 const WS_FORWARD_HEADERS = [
   'sec-websocket-key',
   'sec-websocket-version',
@@ -22,7 +23,7 @@ const WS_FORWARD_HEADERS = [
   'sec-websocket-protocol',
 ] as const
 
-/** Response headers copied from the loopback upstream (no hop-by-hop). */
+/** Response headers copied from the inner upstream (no hop-by-hop). */
 const HTTP_FORWARD_RESPONSE_HEADERS = [
   'content-type',
   'content-length',
@@ -32,12 +33,19 @@ const HTTP_FORWARD_RESPONSE_HEADERS = [
   'last-modified',
 ] as const
 
+/** Bracket a bare IPv6 literal so it can sit in a Host header. */
+function authorityFor(host: string, port: number): string {
+  const bracketed = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+  return `${bracketed}:${String(port)}`
+}
+
 /**
- * Pipe one HTTP request to loopback and stream the response back.
+ * Pipe one HTTP request to the inner server and stream the response back.
  * @param req - the already-gated outer request.
  * @param res - the outer response.
  * @param port - local webServer port.
- * @param upstreamPath - path + query on 127.0.0.1 (must start with `/`).
+ * @param host - the local webServer bind address.
+ * @param upstreamPath - path + query on the inner server (must start with `/`).
  * @param auth - when given, the process's inner browser-auth credential is
  *   attached so the connection plugin's /api route (fence + browser auth,
  *   authority-bound cookie, no loopback exemption on this cohort) accepts
@@ -47,24 +55,26 @@ export function proxyLoopbackHttp(
   req: IncomingMessage,
   res: ServerResponse,
   port: number,
+  host: string,
   upstreamPath: string,
   auth?: InnerAuth,
 ): void {
   void Promise.resolve(auth?.ready())
     .catch(() => undefined)
-    .then((cookie) => { pipeLoopbackHttp(req, res, port, upstreamPath, auth, typeof cookie === 'string' ? cookie : undefined) })
+    .then((cookie) => { pipeLoopbackHttp(req, res, port, host, upstreamPath, auth, typeof cookie === 'string' ? cookie : undefined) })
 }
 
 function pipeLoopbackHttp(
   req: IncomingMessage,
   res: ServerResponse,
   port: number,
+  host: string,
   upstreamPath: string,
   auth: InnerAuth | undefined,
   cookie: string | undefined,
 ): void {
   const headers: Record<string, string> = {
-    host: `127.0.0.1:${String(port)}`,
+    host: authorityFor(host, port),
     'sec-fetch-site': 'same-origin',
   }
   const contentType = req.headers['content-type']
@@ -76,7 +86,7 @@ function pipeLoopbackHttp(
   if (cookie !== undefined) headers.cookie = cookie
 
   const upstream = httpRequest({
-    host: '127.0.0.1',
+    host,
     port,
     path: upstreamPath,
     method: req.method,
@@ -120,12 +130,13 @@ function pipeLoopbackHttp(
 }
 
 /**
- * Rebuild a WebSocket handshake as loopback-shaped and pipe both directions.
+ * Rebuild a WebSocket handshake for the inner server and pipe both directions.
  * @param req - the already-gated upgrade request.
  * @param socket - the client duplex.
  * @param head - bytes already read past the handshake.
  * @param port - local webServer port.
- * @param upstreamPath - path + query on 127.0.0.1.
+ * @param host - the local webServer bind address.
+ * @param upstreamPath - path + query on the inner server.
  * @param options - `cookie` is the inner browser-auth credential for the
  *   handshake (the gateway event-stream mux enforces it); `onClosed` runs once
  *   when either leg ends — the caller's lease release, so the pairing service
@@ -138,12 +149,13 @@ export function proxyLoopbackUpgrade(
   socket: Duplex,
   head: Buffer,
   port: number,
+  host: string,
   upstreamPath: string,
   options: { cookie?: string; onClosed?: () => void } = {},
 ): () => void {
   const lines = [
     `GET ${upstreamPath} HTTP/1.1`,
-    `Host: 127.0.0.1:${String(port)}`,
+    `Host: ${authorityFor(host, port)}`,
     'Upgrade: websocket',
     'Connection: Upgrade',
   ]
@@ -155,7 +167,7 @@ export function proxyLoopbackUpgrade(
   }
   const handshake = `${lines.join('\r\n')}\r\n\r\n`
 
-  const upstream = connect(port, '127.0.0.1')
+  const upstream = connect(port, host)
   // A half-open tunnel path (dead-but-alive edge connection) would otherwise
   // let the phone's mux socket sit stale for minutes: keepalive probes the
   // pipe periodically and destroys both legs on the first real gap, so the

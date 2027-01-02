@@ -5,8 +5,8 @@
  * implementation and direct unit coverage.
  */
 
-/** The two bind hosts the managed block pins. */
-export type LanBindPlanHost = '0.0.0.0' | '127.0.0.1'
+/** The bind host the managed block pins (a concrete local address or loopback). */
+export type LanBindPlanHost = string
 
 /** webStartup facts the CLI hands the process (absent unless a flag was passed). */
 export interface StartupFacts {
@@ -16,16 +16,17 @@ export interface StartupFacts {
 
 /**
  * The bind host the managed block should pin: an explicit CLI --host wins,
- * otherwise the toggle decides. CLI hosts outside the two managed literals
- * (a pinned specific IP) are not a state the toggle manages — the toggle
- * decides, and the card surfaces the divergence honestly.
+ * otherwise the toggle decides. The toggle's on-state uses the machine's
+ * concrete LAN address because 0.4.0's web server rejects wildcard binds.
  * @param lanBind - the toggle value.
  * @param startupHost - the CLI-provided bind host, when given.
+ * @param lanHost - the concrete local address the on-state should bind.
  * @returns the desired bind host literal.
  */
-export function desiredBindHost(lanBind: boolean, startupHost: string | undefined): LanBindPlanHost {
-  if (startupHost === '0.0.0.0' || startupHost === '127.0.0.1') return startupHost
-  return lanBind ? '0.0.0.0' : '127.0.0.1'
+export function desiredBindHost(lanBind: boolean, startupHost: string | undefined, lanHost: string | undefined): LanBindPlanHost {
+  if (startupHost !== undefined && startupHost !== '') return startupHost
+  if (lanBind && lanHost !== undefined && lanHost !== '') return lanHost
+  return '127.0.0.1'
 }
 
 /**

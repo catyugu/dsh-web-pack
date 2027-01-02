@@ -81,26 +81,31 @@ test('the other modes never report a problem', () => {
 })
 
 test('a settings value plans exactly one provider, and a refused named tunnel names its missing input', () => {
-  assert.deepEqual(planOf({ tunnel: 'off' }, 3080), { mode: 'off' })
-  assert.deepEqual(planOf({}, 3080), { mode: 'off' })
-  assert.deepEqual(planOf({ tunnel: 'quick' }, 3080), {
+  assert.deepEqual(planOf({ tunnel: 'off' }, 3080, '127.0.0.1'), { mode: 'off' })
+  assert.deepEqual(planOf({}, 3080, '127.0.0.1'), { mode: 'off' })
+  assert.deepEqual(planOf({ tunnel: 'quick' }, 3080, '127.0.0.1'), {
     mode: 'quick',
     targetUrl: 'http://127.0.0.1:3080',
     settings: {},
   })
   assert.deepEqual(
-    planOf({ tunnel: 'named', tunnelHost: 'https://dsh.example.com', tunnelToken: 'tok' }, 3080),
+    planOf({ tunnel: 'named', tunnelHost: 'https://dsh.example.com', tunnelToken: 'tok' }, 3080, '127.0.0.1'),
     {
       mode: 'named',
       targetUrl: 'http://127.0.0.1:3080',
       settings: { publicUrl: 'https://dsh.example.com', token: 'tok' },
     },
   )
-  assert.deepEqual(planOf({ tunnel: 'named', tunnelHost: 'ftp://x', tunnelToken: 'tok' }, 3080), {
+  assert.deepEqual(planOf({ tunnel: 'named', tunnelHost: 'ftp://x', tunnelToken: 'tok' }, 3080, '127.0.0.1'), {
     mode: 'off',
     problem: 'host-invalid',
   })
-  assert.deepEqual(planOf({ tunnel: 'unheard-of' }, 3080), { mode: 'off' })
+  assert.deepEqual(planOf({ tunnel: 'unheard-of' }, 3080, '127.0.0.1'), { mode: 'off' })
+  assert.deepEqual(planOf({ tunnel: 'quick' }, 3080, '192.168.1.5'), {
+    mode: 'quick',
+    targetUrl: 'http://192.168.1.5:3080',
+    settings: {},
+  })
 })
 
 test('a provider publishes a pre-launch host only when its address is fixed', () => {
@@ -112,7 +117,7 @@ test('a provider publishes a pre-launch host only when its address is fixed', ()
 })
 
 test('a tailscale plan asks for nothing and runs the backend as-is', () => {
-  assert.deepEqual(planOf({ tunnel: 'tailscale' }, 3080), {
+  assert.deepEqual(planOf({ tunnel: 'tailscale' }, 3080, '127.0.0.1'), {
     mode: 'tailscale',
     targetUrl: 'http://127.0.0.1:3080',
     settings: {},
@@ -198,4 +203,19 @@ test('enabling funnel surfaces the tailnet hostname, and a refusal is translated
   const [error] = await once(failing, 'error')
   assert.match(error.message, /not enabled for this tailnet/)
   await exited
+})
+
+test('a concrete LAN bind is the funnel target', async () => {
+  const enabled = createTailscaleProvider({
+    binary: 'tailscale',
+    run: fakeTailscale({
+      'funnel --bg http://192.168.1.5:3080': { code: 0, stdout: 'Available on the internet', stderr: '' },
+      'funnel status': { code: 0, stdout: 'https://laptop.tail1.ts.net (Funnel on)\n|-- / proxy http://192.168.1.5:3080', stderr: '' },
+      'status --json': { code: 0, stdout: RUNNING, stderr: '' },
+    }),
+  })
+  const handle = enabled.launch({ targetUrl: 'http://192.168.1.5:3080', settings: {} })
+  const [url] = await once(handle, 'url')
+  assert.equal(url, 'https://laptop.tail1.ts.net/')
+  assert.equal(handle.stop(), true)
 })

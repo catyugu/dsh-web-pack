@@ -389,13 +389,13 @@ export class PairingService {
    * default is the public base (when configured) or the first interface.
    * Unknown addresses are refused.
    * @returns the token secret and its expiry.
-   * @throws {Error} when no reachable base exists (no all-interfaces bind and
-   * no public base) — callers surface this as the lan-required state instead
-   * of minting an unusable QR.
+   * @throws {Error} when no reachable base exists (no LAN bind and no public
+   * base) — callers surface this as the lan-required state instead of
+   * minting an unusable QR.
    */
   issue(workspaceId?: string, address?: string): { token: string; expiresAt: number } {
     if (this.lanBases.size === 0 && this.publicBase === undefined) {
-      throw new Error('dsh-remote-web: pairing requires a reachable bind (--host 0.0.0.0 or publicBaseUrl)')
+      throw new Error('dsh-remote-web: pairing requires a reachable bind (--host <local LAN address> or publicBaseUrl)')
     }
     if (address !== undefined && !this.lanBases.has(address)) {
       throw new UnknownLanAddressError(address)

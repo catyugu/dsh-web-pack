@@ -13,7 +13,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { UnknownLanAddressError, type PairingService, type PairingSnapshot } from '../pairing/pairing.ts'
-import { isLoopbackClient, readCookie } from '../pairing/gate.ts'
+import { readCookie } from '../pairing/gate.ts'
 import { isJsonObject, readJsonBody, writeJson, deviceCookieOf } from './http.ts'
 import { PAIR_PATHS } from './paths.ts'
 import { privateLanHostOf, type AcceptRateLimiter, type PairingFences } from './fence.ts'
@@ -177,7 +177,7 @@ export function makePairRoutes(deps: PairRoutesDeps): WebRoute[] {
 
   const handleIssue = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!requireMethod(req, res, 'POST')) return
-    if (!fences.loopback(req)) {
+    if (!fences.desktop(req)) {
       writeJson(res, 403, { ok: false, code: 'forbidden' })
       return
     }
@@ -268,7 +268,7 @@ export function makePairRoutes(deps: PairRoutesDeps): WebRoute[] {
 
   const handleStop = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!requireMethod(req, res, 'POST')) return
-    if (!fences.loopback(req)) {
+    if (!fences.desktop(req)) {
       writeJson(res, 403, { ok: false, code: 'forbidden' })
       return
     }
@@ -285,7 +285,7 @@ export function makePairRoutes(deps: PairRoutesDeps): WebRoute[] {
 
   const handleRevoke = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     if (!requireMethod(req, res, 'POST')) return
-    if (!fences.loopback(req)) {
+    if (!fences.desktop(req)) {
       writeJson(res, 403, { ok: false, code: 'forbidden' })
       return
     }
@@ -336,7 +336,7 @@ export function makePairRoutes(deps: PairRoutesDeps): WebRoute[] {
     // The desktop (loopback) keeps the full pairing-relevant view; the LAN IP
     // literals stay behind a live pairing or loopback so an unauthenticated
     // caller on a tunnel cannot map the internal network.
-    const local = isLoopbackClient(req)
+    const local = fences.desktop(req)
     const snapshot = observableSnapshot()
     // Unpaired LAN/tunnel clients get only the pairing-relevant fields; the
     // token expiry, public tunnel URL, and counts are an oracle for targeting
@@ -352,7 +352,7 @@ export function makePairRoutes(deps: PairRoutesDeps): WebRoute[] {
 
   const handleEvents = (req: IncomingMessage, res: ServerResponse): void => {
     if (!requireMethod(req, res, 'GET')) return
-    if (!fences.loopback(req)) {
+    if (!fences.desktop(req)) {
       writeJson(res, 403, { ok: false, code: 'forbidden' })
       return
     }
@@ -364,7 +364,7 @@ export function makePairRoutes(deps: PairRoutesDeps): WebRoute[] {
   /** LAN-bind facts for the settings card; loopback-only, read per request. */
   const handleLanBind = (req: IncomingMessage, res: ServerResponse): void => {
     if (!requireMethod(req, res, 'GET')) return
-    if (!fences.loopback(req)) {
+    if (!fences.desktop(req)) {
       writeJson(res, 403, { ok: false, code: 'forbidden' })
       return
     }

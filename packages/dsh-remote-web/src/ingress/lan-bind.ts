@@ -1,7 +1,8 @@
 /**
  * LAN bind toggle: the managed cordis patch block that pins the web
- * server's bind. On = a block binding 0.0.0.0; off = the same block binding
- * 127.0.0.1. The block takes effect on the next `dsh web` start (the live
+ * server's bind. On = a block binding the machine's concrete LAN address;
+ * off = the same block binding 127.0.0.1. The block takes effect on the next
+ * `dsh web` start (the live
  * patch watcher cannot rebind a running listener, and on this harness line
  * the user patch layer cannot evaluate webStartup-dependent expressions
  * reliably - static values are the only dependable form), so the plugin
@@ -10,10 +11,10 @@
  *
  * Same-id patch rows REPLACE the row config wholesale, so the block carries
  * the official web-app webserver row's full config (bind + compression)
- * with the bind values materialized. The CLI's --host 0.0.0.0 guard stays
- * intact: deliberate LAN exposure happens through this configuration layer
- * only. Until the user flips the toggle once, the plugin never touches the
- * patch file.
+ * with the bind values materialized. The 0.4 web server rejects wildcard
+ * binds, so the on-state pins one concrete local interface; deliberate LAN
+ * exposure happens through this configuration layer only. Until the user
+ * flips the toggle once, the plugin never touches the patch file.
  *
  * The block discipline (markers, atomic write, strip-and-rewrite) follows
  * the dsh-LAN reference implementation (MIT).
@@ -30,8 +31,8 @@ const PROFILE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 export const LAN_BIND_BLOCK_BEGIN = '# --- remote-web-ui lan-bind block (managed - do not edit) ---'
 export const LAN_BIND_BLOCK_END = '# --- end remote-web-ui lan-bind block ---'
 
-/** The two bind hosts the managed block pins. */
-export type LanBindHost = '0.0.0.0' | '127.0.0.1'
+/** The bind host the managed block pins: a concrete local address or loopback. */
+export type LanBindHost = string
 
 /**
  * The absolute path of the profile patch file this toggle manages. The value
@@ -238,7 +239,7 @@ export function managedBlock(host: LanBindHost, port: number): string {
 
 /** The bind state a managed block pins (undefined when there is no block). */
 export interface ManagedBindState {
-  host: LanBindHost | (string & {})
+  host: string
   port: number | undefined
 }
 

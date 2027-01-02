@@ -106,12 +106,12 @@ export interface Config {
   /**
    * LAN bind toggle. When the user flips it (true or false) the plugin writes
    * the managed webserver block into the profile patch — true pins the bind
-   * default to 0.0.0.0 (an explicit --host flag still wins), false pins it
-   * back to 127.0.0.1 — and maintains the matching host firewall rule. The
-   * block takes effect when the process next applies the profile, and the
-   * settings card reports the divergence (pendingRestart) instead of guessing.
-   * While the toggle has never been set (undefined), the plugin does not
-   * touch the patch file at all.
+   * to this machine's concrete LAN address (an explicit --host flag still
+   * wins), false pins it back to 127.0.0.1 — and maintains the matching host
+   * firewall rule. The block takes effect when the process next applies the
+   * profile, and the settings card reports the divergence (pendingRestart)
+   * instead of guessing. While the toggle has never been set (undefined), the
+   * plugin does not touch the patch file at all.
    */
   lanBind?: boolean
   /**

@@ -4,8 +4,8 @@
  * advertises (the public tunnel host, the LAN bases). The fence is the SDK's
  * own Host check — the one seam a plugin cannot mount a gate into — so this
  * probe is the guardrail that makes a re-opened `/api` (for example a
- * re-added `--trusted-host`, or the SDK's LAN-literal auto-trust under
- * `--host 0.0.0.0`) visible instead of silent.
+ * re-added `--trusted-host`, or the SDK's LAN-literal auto-trust under a LAN
+ * bind) visible instead of silent.
  *
  * The probe issues loopback requests with a forged Host header — the exact
  * shape a tunnel or LAN client produces — and treats anything other than a
@@ -14,7 +14,7 @@
  * is missing (the connection plugin checks the fence first and the cookie
  * second). A 401 therefore means the /api surface is still gated — reporting
  * it as open produced a false CRITICAL on exactly the supported LAN
- * deployment (0.0.0.0 bind auto-trusts the LAN literals) and desensitized the
+ * deployment (a LAN bind auto-trusts the bound literal) and desensitized the
  * one alarm that should mean a real exposure.
  */
 
@@ -82,13 +82,14 @@ const defaultRequest: ProbeRequest = (options, onStatus) => {
 /**
  * Probe one forged Host against the local `/api` fence.
  * @param port - the local webServer port.
+ * @param host - the local webServer bind address to connect to.
  * @param hostHeader - the Host header to forge.
  * @param request - transport seam.
  * @param timeoutMs - give up after this long (counts as not exposed; the
  * fence being unreachable is not evidence it is open).
  * @returns true when the probe got past the fence.
  */
-async function probeHost(port: number, hostHeader: string, request: ProbeRequest, timeoutMs: number): Promise<boolean> {
+async function probeHost(port: number, host: string, hostHeader: string, request: ProbeRequest, timeoutMs: number): Promise<boolean> {
   return await new Promise<boolean>(resolve => {
     let settled = false
     const finish = (exposed: boolean): void => {
@@ -99,7 +100,7 @@ async function probeHost(port: number, hostHeader: string, request: ProbeRequest
       resolve(exposed)
     }
     const handle = request({
-      host: '127.0.0.1',
+      host,
       port,
       method: 'POST',
       path: '/api/session.list',
@@ -116,6 +117,8 @@ async function probeHost(port: number, hostHeader: string, request: ProbeRequest
 export interface ProbePostureOptions {
   /** The local webServer port. */
   port: number
+  /** The local webServer bind address to connect to. */
+  host: string
   /** Forged Host header values (see {@link postureTargets}). */
   targets: string[]
   /** Transport seam (defaults to node:http). */
@@ -131,14 +134,14 @@ export interface ProbePostureOptions {
  * @returns the snapshot for this round.
  */
 export async function probePosture(options: ProbePostureOptions): Promise<PostureSnapshot> {
-  const { port, targets } = options
+  const { port, host, targets } = options
   const request = options.request ?? defaultRequest
   const timeoutMs = options.timeoutMs ?? 3_000
   const now = options.now ?? ((): number => Date.now())
   const hosts: PostureHost[] = []
   for (const target of targets) {
     // Sequential on purpose: one slow host must not multiply the round's latency.
-    hosts.push({ host: target, exposed: await probeHost(port, target, request, timeoutMs) })
+    hosts.push({ host: target, exposed: await probeHost(port, host, target, request, timeoutMs) })
   }
   return { checkedAt: now(), hosts }
 }

@@ -144,7 +144,7 @@ test('the upgrade proxy reports its close to its owner exactly once', async () =
   socket.setKeepAlive = () => socket
   // Port 1 refuses the upstream connection, which tears both legs down.
   const { proxyLoopbackUpgrade } = await import('../src/http/loopback-proxy.ts')
-  proxyLoopbackUpgrade({ headers: {} }, socket, Buffer.alloc(0), 1, '/api/remote.mux', {
+  proxyLoopbackUpgrade({ headers: {} }, socket, Buffer.alloc(0), 1, '127.0.0.1', '/api/remote.mux', {
     onClosed: () => closed.push('closed'),
   })
   await new Promise((resolve) => setTimeout(resolve, 200))

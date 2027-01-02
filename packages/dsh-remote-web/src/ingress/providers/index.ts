@@ -39,9 +39,10 @@ export type IngressPlan =
  * instead of leaving the row silently public-less.
  * @param value - the resolved settings slice that drives the tunnel.
  * @param port - the local webServer port the backend fronts.
+ * @param host - the local webServer bind address the backend fronts.
  * @returns the plan the runtime applies.
  */
-export function planOf(value: PlanInput, port: number): IngressPlan {
+export function planOf(value: PlanInput, port: number, host: string): IngressPlan {
   const provider = (PROVIDERS as Record<string, IngressProvider | undefined>)[value.tunnel ?? '']
   if (provider === undefined) return { mode: 'off' }
   const result = provider.plan(value)
@@ -50,9 +51,14 @@ export function planOf(value: PlanInput, port: number): IngressPlan {
   }
   return {
     mode: provider.id,
-    targetUrl: `http://127.0.0.1:${String(port)}`,
+    targetUrl: `http://${hostForUrl(host)}:${String(port)}`,
     settings: result.settings,
   }
+}
+
+/** Bracket a bare IPv6 literal so it can sit in a URL authority. */
+function hostForUrl(host: string): string {
+  return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
 }
 
 /**

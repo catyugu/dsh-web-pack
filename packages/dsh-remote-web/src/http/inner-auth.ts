@@ -1,6 +1,6 @@
 /**
  * The inner browser credential for the remote desktop channel. The proxied
- * /api re-issues requests to 127.0.0.1, where the connection plugin's route
+ * /api re-issues requests to the web server's bound address, where the connection plugin's route
  * enforces the harness browser-auth cookie — an authority-bound signed cookie
  * with no loopback exemption on this cohort line, so a cookie minted for the
  * device's own authority can never satisfy the inner check. The process
@@ -12,7 +12,7 @@
  * requirePairingForLan LAN policy (issue #1665).
  */
 
-/** Browser-auth credential the proxy attaches to loopback-bound requests. */
+/** Browser-auth credential the proxy attaches to inner requests. */
 export interface InnerAuth {
   /**
    * Resolve the `name=value` cookie pair for inner requests, or undefined
@@ -29,8 +29,8 @@ const BROWSER_AUTH_COOKIE_PREFIX = 'dsh-auth-'
 
 /**
  * Build the inner-auth handle.
- * @param launchUrl - the tokenized loopback URL, collected from the
- *   `webserver/entry-url` event for `http://127.0.0.1:<port>/`, or undefined
+ * @param launchUrl - the tokenized local URL, collected from the
+ *   `webserver/entry-url` event for the web server's bound address, or undefined
  *   when the token provider or port is unavailable.
  * @param fetchImpl - injectable fetch (tests).
  */

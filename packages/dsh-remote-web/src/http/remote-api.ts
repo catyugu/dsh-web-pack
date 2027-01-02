@@ -1,10 +1,9 @@
 /**
  * The remote desktop data channel: `/remote` is this plugin's own prefix, so
  * the paired-device cookie is the access control. After that gate, every
- * fenced same-origin path the browser rewrote here is re-issued to 127.0.0.1
- * as a loopback-shaped request so sibling plugin fences (and the connection
- * plugin's `/api`) accept it — no `--trusted-host` and no per-plugin pairing
- * consult.
+ * fenced same-origin path the browser rewrote here is re-issued to the web
+ * server's bound address so sibling plugin fences (and the connection plugin's
+ * `/api`) accept it — no `--trusted-host` and no per-plugin pairing consult.
  *
  * Security model:
  * - Every request must carry a live paired-device credential, enforced before
@@ -73,8 +72,10 @@ function isSafeSegment(segment: string): boolean {
 export interface RemoteApiDeps {
   /** The pairing service (device gate + cookie name). */
   service: PairingService
-  /** Local webServer port the loopback proxy connects to. */
+  /** Local webServer port the inner proxy connects to. */
   port: number
+  /** Local webServer bind address the inner leg connects to. */
+  host: string
   /**
    * The row's master switch, re-read per request. Remote access off means this
    * channel serves nothing: the gate below is the only place that decides
@@ -110,6 +111,10 @@ export function innerPathOf(pathname: string): string | undefined {
   const rest = pathname.slice(REMOTE_PREFIX.length)
   if (!rest.startsWith('/')) return undefined
   const segments = rest.slice(1).split('/')
+  // The shell's plugin loader uses `/plugins/?…` (the query starts after the
+  // slash), so one trailing empty segment is the route's own shape, not an
+  // empty path segment.
+  if (segments.length > 1 && segments[segments.length - 1] === '') segments.pop()
   if (segments.length === 0 || segments.some(segment => !isSafeSegment(segment))) {
     return undefined
   }
@@ -193,7 +198,7 @@ export function makeRemoteApiRoutes(deps: RemoteApiDeps): WebRoute[] {
       return
     }
 
-    proxyLoopbackHttp(req, res, port, `${inner}${url.search}`, deps.auth)
+    proxyLoopbackHttp(req, res, port, deps.host, `${inner}${url.search}`, deps.auth)
   }
 
   return [{ kind: 'prefix', path: REMOTE_PREFIX, auth: 'anonymous', handler }]
@@ -280,7 +285,7 @@ export function makeRemoteApiUpgradeRoutes(deps: RemoteApiDeps): WebUpgradeRoute
         // the connection ends on its own (phone sleeps, network drops).
         const close = () => { socket.destroy() }
         const release = service.lease(paired, close)
-        proxyLoopbackUpgrade(req, socket, head, port, inner, {
+        proxyLoopbackUpgrade(req, socket, head, port, deps.host, inner, {
           ...(typeof cookie === 'string' ? { cookie } : {}),
           onClosed: release,
         })

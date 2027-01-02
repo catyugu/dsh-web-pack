@@ -309,7 +309,7 @@ function LanBindStatus({ t }: { t: TranslateNS<'remote'> }) {
     }
   }, [])
   if (frame === undefined) return null
-  const lanOn = frame.blockHost === '0.0.0.0'
+  const lanOn = frame.blockHost !== null && frame.blockHost !== '' && frame.blockHost !== '127.0.0.1' && frame.blockHost !== '::1' && frame.blockHost !== 'localhost' && frame.blockHost !== '0:0:0:0:0:0:0:1'
   const firewallText = frame.firewall.managed
     ? t(frame.firewall.ok ? 'lan.firewall.ok' : 'lan.firewall.bad')
     : t('lan.firewall.unmanaged')
